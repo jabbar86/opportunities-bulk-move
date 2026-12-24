@@ -36,8 +36,16 @@ const dataSource = new DataSource(databaseOptions());
 await dataSource.initialize();
 try {
   for (const seeder of selected) {
-    await dataSource.transaction((manager) => seeder.run(manager));
-    console.log(`Seeded: ${seeder.name}`);
+    const started = Date.now();
+    const lines = await dataSource.transaction((manager) =>
+      seeder.run(manager),
+    );
+    console.log(
+      `Seeded: ${seeder.name} (${((Date.now() - started) / 1000).toFixed(1)}s)`,
+    );
+    for (const line of lines) {
+      console.log(`  ${line}`);
+    }
   }
 } finally {
   await dataSource.destroy();
