@@ -50,19 +50,21 @@ the Postgres container (docker compose reads `.env` automatically) and the app
 the environment take precedence over `.env`, and every variable has a local
 default, so the project also runs without a `.env` file.
 
-| Variable              | Purpose                                                            | Default         |
-| --------------------- | ------------------------------------------------------------------ | --------------- |
-| `APP_ENV`             | `local`, `test` or `production`; tests refuse to run in production | `local`         |
-| `DB_HOST`             | PostgreSQL host                                                    | `localhost`     |
-| `DB_PORT`             | PostgreSQL port (also the host port Docker publishes)              | `5433`          |
-| `DB_USERNAME`         | PostgreSQL user (also creates it in the container)                 | `app`           |
-| `DB_PASSWORD`         | PostgreSQL password                                                | `app`           |
-| `DB_DATABASE`         | PostgreSQL database name                                           | `opportunities` |
-| `DB_SCHEMA`           | Schema the app works in (tests use `test`)                         | `public`        |
-| `DB_POOL_SIZE`        | Maximum connections in the pool                                    | `10`            |
-| `PORT`                | Application port                                                   | `3000`          |
-| `BULK_CHUNK_SIZE`     | Opportunities moved per bulk-job chunk (1–10000)                   | `500`           |
-| `BULK_CHUNK_PAUSE_MS` | Pause between bulk-job chunks, in ms (0–60000)                     | `200`           |
+| Variable                   | Purpose                                                            | Default         |
+| -------------------------- | ------------------------------------------------------------------ | --------------- |
+| `APP_ENV`                  | `local`, `test` or `production`; tests refuse to run in production | `local`         |
+| `DB_HOST`                  | PostgreSQL host                                                    | `localhost`     |
+| `DB_PORT`                  | PostgreSQL port (also the host port Docker publishes)              | `5433`          |
+| `DB_USERNAME`              | PostgreSQL user (also creates it in the container)                 | `app`           |
+| `DB_PASSWORD`              | PostgreSQL password                                                | `app`           |
+| `DB_DATABASE`              | PostgreSQL database name                                           | `opportunities` |
+| `DB_SCHEMA`                | Schema the app works in (tests use `test`)                         | `public`        |
+| `DB_POOL_SIZE`             | Maximum connections in the pool                                    | `10`            |
+| `PORT`                     | Application port                                                   | `3000`          |
+| `BULK_CHUNK_SIZE`          | Opportunities moved per bulk-job chunk (1–10000)                   | `500`           |
+| `BULK_CHUNK_PAUSE_MS`      | Pause between bulk-job chunks, in ms (0–60000)                     | `200`           |
+| `SEED_LARGE_OPPORTUNITIES` | Opportunities in the large seed workspace                          | `500000`        |
+| `SEED_SMALL_OPPORTUNITIES` | Opportunities in each of the 5 small seed workspaces               | `3000`          |
 
 Changing `DB_USERNAME`, `DB_PASSWORD` or `DB_DATABASE` after the container was
 first created requires resetting its volume (`docker compose down -v`).
@@ -81,8 +83,9 @@ cp .env.example .env
 # 2. Start PostgreSQL 18 in Docker (localhost:5433) and wait until healthy
 npm run db:up
 
-# 3. Create the tables
+# 3. Create the tables and seed data (1 large + 5 small workspaces, ~40s)
 npm run migration:run
+npm run seeder:run   # prints each workspace's X-Workspace-Id
 
 # 4. Start the dev server (watch mode)
 npm run start:dev
