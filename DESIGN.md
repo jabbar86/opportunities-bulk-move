@@ -1,299 +1,175 @@
 # Design
 
-Bulk stage move for CRM opportunities: move up to 50,000 deals matching a
-filter into another stage, in the background, so that the move is idempotent,
-resumable, observably progressing, correct under concurrent edits and
-well-behaved towards everything else.
+A bulk stage move for CRM opportunities: up to 50,000 deals matching a filter
+move to another stage in the background — idempotent, resumable, observably
+progressing, correct under concurrent edits, and polite to everything else.
+Measured numbers are in [BENCHMARKS.md](BENCHMARKS.md).
 
-**Status.** Each section says what is **implemented** and what is
-**designed, not built yet**. This file is updated with every step.
-
-| Area                                               | Status      |
-| -------------------------------------------------- | ----------- |
-| Schema, migrations, seed data (1 × 500k + 5 small) | Implemented |
-| Part 1 API (workspaces, owners, opportunities)     | Implemented |
-| Bulk move submit (idempotent) and progress read    | Implemented |
-| Worker process: claim, lease, fencing, snapshot    | Implemented |
-| Worker: chunked moves, pacing                      | Implemented |
-| Crash-and-resume tests (in-process)                | Implemented |
-| Slow / stuck / failed in the progress endpoint     | Implemented |
-| Kill the worker process mid-job and resume         | Implemented |
-| Benchmarks                                         | Not started |
-
-## Data model in one paragraph
-
-Every table has a time-ordered UUIDv7 primary key (`<table>_pid`) and an
-`id` counter that is never referenced. Tenant tables are also unique on
-`(workspaces_pid, <table>_pid)`, and every foreign key between tenant data
-is composite on that pair, so the database itself refuses a row that points
-at another workspace's stage, owner or deal. A job is one `bulk_jobs` row
-(all job state, no worker memory) plus one `bulk_job_items` row per matched
-deal (the snapshot). Every stage change, manual or bulk, appends a
-`stage_transitions_logs` row. Status-like columns are `varchar` validated in
-the service, so adding a value needs no migration.
+**Data model.** Every table has a time-ordered UUIDv7 key (`<table>_pid`).
+Tenant tables are also unique on `(workspaces_pid, <table>_pid)`, and every
+foreign key between tenant data is composite on that pair, so the database
+itself rejects a row pointing at another workspace's data. A job is one
+`bulk_jobs` row holding all its state, plus one `bulk_job_items` row per
+matched deal. Every stage change, manual or bulk, appends a
+`stage_transitions_logs` row.
 
 ## How the job is chunked, and how the cursor survives a restart
 
-_Implemented._
+The job table is the queue (no Redis or broker), so job state commits in the
+same transactions as the moves. A worker process loops: claim a due job,
+advance it **one unit**, release it.
 
-The job table is the queue: no Redis or broker, so job state and progress
-commit in the same transactions as the moves. A separate worker process
-(`npm run start:worker`) repeatedly claims a due job, advances it **one
-unit** (the snapshot, or one chunk) and releases it, so every transaction is
-short and any worker can continue where another stopped.
+- **Claim:** one `UPDATE … WHERE pid = (SELECT … ORDER BY next_run_at LIMIT 1
+FOR UPDATE SKIP LOCKED)`. It bumps `lease_epoch` (a fencing token) and
+  leases the job for `BULK_LEASE_SECONDS` (30). Every later write requires
+  the epoch to still match, so a stalled worker that was taken over can
+  write nothing.
+- **Snapshot (first unit):** one transaction inserts every matching deal into
+  `bulk_job_items` as `(seq, opportunities_pid, expected_stage_version)`,
+  `seq = 1..total` in pid order, leaving out deals already in the target.
+  Over 50,000 matches fails the job with a clear error.
+- **Chunks (every later unit):** `BULK_CHUNK_SIZE` (500) items with
+  `seq > cursor_seq`, in **one transaction**: compare-and-set the deals, log
+  their transitions, record each item's outcome, advance `cursor_seq` and the
+  counts. The moves and the cursor commit together or not at all, so the next
+  worker resumes exactly at `cursor_seq`.
 
-- **Claim.** One `UPDATE … WHERE pid = (SELECT … ORDER BY next_run_at
-LIMIT 1 FOR UPDATE SKIP LOCKED)`, served by the `claimable_jobs` index.
-  It increments `lease_epoch` (the fencing token) and sets
-  `lease_expires_at` (`BULK_LEASE_SECONDS`, default 30). Workers never wait
-  on each other.
-- **Fencing.** Every write the worker makes requires `lease_epoch` to still
-  match. A worker that stalls past its lease and is taken over can no
-  longer write anything (tested; removing the check makes the test fail).
-- **Failures.** A permanent problem (too many matches, target stage
-  deleted) fails the job at once. Anything else is retried with backoff
-  (1 s, 2 s, 4 s … capped at 60 s via `next_run_at`) and fails the job after
-  `BULK_MAX_ATTEMPTS` (default 5) in a row; a success resets the count.
-- **Shutdown.** SIGTERM finishes the current unit, then exits. After a hard
-  kill the lease simply expires and another worker resumes the job.
+**Indexes.** Chunks read `bulk_job_items` by its primary key
+`(bulk_jobs_pid, seq)`, so every chunk costs the same; deals are updated by
+primary key. The snapshot uses `opp_stage_list (workspaces_pid, stages_pid,
+created_at, pid)` or `opp_owner_filter`; a value- or status-only filter scans
+the workspace once, acceptable for a background step. A 49,900-deal snapshot
+takes about 1 s on the seeded data.
 
-1. `POST /bulk-moves` only inserts a `queued` job (about 100 ms).
-2. **Snapshot phase** (implemented). The claim moves the job to
-   `snapshotting`; then one transaction locks the job row (checking the
-   epoch), checks the target stage still exists, and inserts every matching
-   deal into `bulk_job_items` as `(seq, opportunities_pid,
-expected_stage_version)`, numbered `1..total` in pid order. Deals already
-   in the target stage are left out. More than 50,000 matches fails the job
-   with a clear `last_error`; zero matches completes it at once. A crash
-   mid-snapshot rolls everything back (tested with a failure injected after
-   the items were inserted), so the retry rebuilds it from scratch.
-   Measured on the seeded 500k workspace: **49,900 items in 1.5 s**.
-3. **Move phase** (implemented). Each chunk is a `seq` range of
-   `BULK_CHUNK_SIZE` items (default 500), handled in **one transaction**:
-   lock the job row (epoch check), then one statement that compare-and-sets
-   the deals, inserts their transition logs (`RETURNING old.stages_pid`
-   gives the from-stage), records each item's outcome, and finally advances
-   `cursor_seq` and the counts. The deal changes and the cursor commit
-   together or not at all, so after a kill the next worker resumes at
-   `seq > cursor_seq` with no gap and no double move. Tested by crashing
-   chunk 2 after its deals were updated: only chunk 1 remains applied, and
-   the resumed run moves all 25 deals exactly once (25 transitions, 25
-   distinct deals). Also done for real: `kill -9` of the worker process at
-   25,000 of 49,900 on the seeded data; a new worker resumed at 25,000 once
-   the lease expired and finished the other 24,900 in 10.8 s, and
-   `npm run job:verify` confirmed 49,900 moves, 49,900 distinct deals, no
-   repeats. If the target stage is deleted mid-job, the rest of the
-   snapshot is recorded as `skipped_target_deleted`.
-
-**Indexes that make it cheap.** Chunks read `bulk_job_items` by its primary
-key `(bulk_jobs_pid, seq)`, so the 100th chunk costs the same as the first.
-Deals are updated by primary key. Building the snapshot uses
-`opp_stage_list (workspaces_pid, stages_pid, created_at, …)` or
-`opp_owner_filter (workspaces_pid, owners_pid, stages_pid, created_at)`,
-depending on the filter; a filter on value or status alone scans the
-workspace's rows once, which is acceptable for a one-off background step.
-
-**What "correctly" means after a kill at 30,000 of 50,000:** every snapshot
-item ends with exactly one outcome (`moved` or a `skipped_*` reason), every
-moved deal has exactly one transition row for this job, and
-`moved + skipped = total`. While it is half-applied the user sees
-`status = running`, `processed = 30,000`, and those 30,000 deals really are
-in the target stage; the rest are untouched.
+**"Correctly" after a kill at 30,000 of 50,000** means every item ends with
+exactly one outcome, `processed = total = moved + skipped`, and each moved
+deal has exactly one transition from the job. Meanwhile the user sees
+`processed: 30000` and those deals really are moved; the rest are untouched.
+`npm run job:verify` checks exactly this. Tested in-process (chunk 2 crashed
+after its deals were updated: only chunk 1 survives, the resumed run moves
+every deal once) and with `kill -9` of the real worker (BENCHMARKS.md).
 
 ## Idempotency model
 
-_Implemented._
-
-- **Key.** The client sends an `Idempotency-Key` header (required, up to 255
-  characters, e.g. a UUID per logical action) and reuses it on retries. Only
-  the client can tell a retry from a new request: when a response is lost,
-  a server-generated key would be in exactly the response the client never
-  received. A proxy or load balancer that replays the request forwards the
-  same header, so infrastructure replays are covered the same way.
-- **What the client has to keep.** Only the key, and only until it gets a
-  definite answer, usually seconds: a UI generates it when the user confirms
-  the move and holds it in memory across automatic retries; a backend caller
-  derives it from an id it already has (e.g. its own action or outbox row).
-  A retry with the same key also returns the job id, so the client never has
-  to store that separately.
-- **Where the dedupe state lives.** In Postgres, as the unique index
-  `bulk_jobs_idempotency (workspaces_pid, idempotency_key)`. It is on disk
-  and WAL-logged, so it survives process restarts and is shared by every API
-  instance; nothing is held in memory.
-- **What it protects.** The request is fingerprinted as a SHA-256 of the
-  normalised filter (fixed field order, one date format) plus the target
-  stage, stored as `request_hash`.
-  - Same key, same fingerprint → `200` with the original job.
-  - Same key, different fingerprint → `409`, rather than silently returning
-    a job the client didn't ask for.
-  - The key is looked up first, so a retry gets the original answer even if
-    the target stage was deleted since. Otherwise the job is inserted with
-    `ON CONFLICT DO NOTHING`; if a concurrent request with the same key
-    inserted in between, the response comes from that winning job.
-- **The test that would fail without it.** It forces that race (the lookup
-  misses while the job already exists). With `ON CONFLICT DO NOTHING` it
-  returns `200` and the original job; with it removed, it fails with a
-  `500`. A plain burst of 10 identical concurrent requests did _not_ catch
-  the removal, because most requests find the job in the lookup, so the
-  forced-race test is the one that guards the mechanism.
-- **Where a retry can still slip through.** A client that generates a new
-  key on every retry creates a new job each time; the server cannot tell
-  those apart. A retry arriving after old job rows are purged would also
-  create a new job. Such a duplicate is close to harmless: its snapshot
-  leaves out deals already in the target stage, so after the first job it
-  matches nothing and moves nothing (unless users moved deals back in
-  between). A server-side fallback (dedupe identical requests within
-  a short window when the header is missing) was considered and rejected:
-  it would merge intentional repeats of the same move.
+- **Key:** a client-generated `Idempotency-Key` header, required. Only the
+  client can tell a retry from a new request — a server-generated key would
+  sit in the very response that got lost — and proxies replaying a request
+  forward the header. The client keeps it only until it gets an answer (in
+  memory across retries, or derived from an id it already has).
+- **Where it lives:** the unique index `(workspaces_pid, idempotency_key)` on
+  `bulk_jobs` — on disk and WAL-logged, so it survives restarts and is shared
+  by every API instance.
+- **What it protects:** the request is fingerprinted (SHA-256 of the
+  normalised filter and target). Same key and fingerprint → `200` with the
+  original job; same key, different request → `409`. The key is looked up
+  first, then the job is inserted with `ON CONFLICT DO NOTHING`, so a
+  concurrent duplicate is answered from the winner.
+- **Test that fails without it:** one test forces that race (lookup misses,
+  job already exists); removing `ON CONFLICT DO NOTHING` turns its `200` into
+  a `500`. A burst of 10 concurrent identical requests did _not_ catch the
+  removal, which is why the forced-race test exists.
+- **Where a retry still slips through:** a client sending a new key per
+  retry, or a retry after old jobs are purged. The duplicate is nearly
+  harmless — its snapshot excludes deals already in the target, so it moves
+  nothing. Deduping keyless requests by content was rejected: it would merge
+  deliberate repeats.
 
 ## Concurrency control on a single opportunity
 
-_Implemented._
+`opportunities.stage_version` increments on every stage change.
 
-`opportunities.stage_version` goes up by 1 on every stage change.
-
-- **Manual move** (`POST /opportunities/:pid/move`): one transaction locks the
-  row (`SELECT … FOR UPDATE`), moves it, increments `stage_version` and
-  inserts the transition. An optional `expectedStageVersion` returns `409`
-  if the deal moved since the client read it. Tested: 10 concurrent moves
-  always leave versions `1..n` with no gaps, each transition starting where
-  the previous ended; of 5 concurrent moves with the same expected version,
-  exactly one wins.
-- **Bulk job:** compare-and-set, no long-held locks —
-  `UPDATE … SET stages_pid = target, stage_version = stage_version + 1 WHERE
-opportunities_pid = ? AND stage_version = expected_stage_version`.
-- **Collision.** If a user moves a deal after the snapshot, its version no
-  longer matches, the update affects 0 rows, and the item is recorded as
-  `skipped_conflict`. If the manual move is in flight, the job's update waits
-  for its row lock, then re-checks the version and skips. **The manual move
-  wins**: it is the more recent and more deliberate decision, and the job
-  never overwrites it. A version counter is used rather than checking the
-  current stage because a deal moved A → B → A would look untouched.
-  Every skip is recorded with its reason: `skipped_conflict`,
-  `skipped_already_in_target` (a user moved it there themselves) or
-  `skipped_not_found` (deleted).
-- **The test that would fail without it.** Two tests: a deal changed by hand
-  after the snapshot, and a manual move still holding the row lock while the
-  chunk runs (the chunk is observed blocking, then skips). Removing the
-  `stage_version = expected_stage_version` condition makes both fail — the
-  job overwrites the user's move. On the seeded data, a deal moved by hand
-  through the API during a 49,900-deal job kept its manual stage and was
-  recorded as `skipped_conflict`.
-- **Backstop.** `stage_transitions_logs` is unique on
-  `(workspaces_pid, opportunities_pid, stage_version)` and, for job moves,
-  on `(bulk_jobs_pid, opportunities_pid)`: a replayed chunk can never record
-  a second transition or move a deal twice for the same job.
-
-## Observable progress: slow, stuck, failed
-
-_Implemented._
-
-`GET /bulk-moves/:pid` reads only committed columns of `bulk_jobs`, never a
-worker's memory, so it tells the truth after any restart and from any API
-instance. It returns `processed / total`, `moved`, `skipped`, `percent`,
-`ratePerSecond` and `etaSeconds` (measured from `started_at`, set when a
-worker first claims the job, so queue time isn't counted), and a derived
-`state` with a human-readable `stateReason`:
-
-| state                  | Rule                                                                 |
-| ---------------------- | -------------------------------------------------------------------- |
-| `queued` / `waiting`   | Not started; `waiting` = another job in this workspace is active     |
-| `running`              | Last chunk committed within `BULK_SLOW_AFTER_SECONDS` (10)           |
-| `slow`                 | Still progressing, but the last commit is older than that            |
-| `retrying`             | Last attempt failed, retry scheduled (`lastError`, `nextAttemptAt`)  |
-| `stuck`                | Due, no retry pending, no commit for `BULK_STUCK_AFTER_SECONDS` (60) |
-| `completed` / `failed` | Final; `failed` carries the reason                                   |
-
-The stuck threshold is longer than the lease (30 s) on purpose: by then a
-dead worker's lease has expired, so "stuck" means no worker took over, not
-just a slow chunk. The normal pause between chunks is not a retry. The rules
-are a pure function with unit tests for every state; observed live after a
-`kill -9` (short thresholds): `running` → `slow` after 4 s → `stuck` after
-9 s → `completed` once a new worker started.
+- **Manual move:** one transaction locks the row (`FOR UPDATE`), moves it,
+  bumps the version and logs the transition; an optional
+  `expectedStageVersion` returns `409` if stale.
+- **Bulk job:** compare-and-set, no held locks —
+  `… WHERE pid = ? AND stage_version = expected_stage_version`.
+- **Collision: the manual move wins.** A deal changed after the snapshot no
+  longer matches, so it is skipped and recorded as `skipped_conflict`. If the
+  manual move is in flight, the job's update waits on its row lock, then
+  re-checks and skips. The user acted later and deliberately; the job never
+  overwrites that. A version, not the current stage, is compared because
+  A → B → A would look untouched.
+- **Tests that fail without it:** a deal changed after the snapshot, and a
+  manual move holding the lock while the chunk runs (observed blocking).
+  Removing the version condition makes both fail. On the seeded data, a deal
+  moved through the API during a 49,900-deal job kept its manual stage.
+- **Backstop:** transition logs are unique per `(deal, stage_version)` and
+  per `(job, deal)`, so a replayed chunk can never log or move twice.
 
 ## Snapshot vs live filter set
 
-_Implemented._
+**Snapshot.** The job moves the deals that matched when its snapshot was
+built, in one statement (one consistent view). Deals that start matching
+later are not pulled in; deals a user moved away are skipped by the version
+check. A live set would let `total` drift and progress go backwards, and
+"resume at 30,000" would mean nothing, since moved deals drop out of the
+filter and shift every position. Consequences: the snapshot is taken when a
+worker starts the job (normally within a second of the request), not at the
+click, and costs one item row per deal.
 
-**Snapshot.** The job moves exactly the deals that matched when its snapshot
-was built (`bulk_job_items`, one statement, so one consistent view). A
-deal that starts matching later is not pulled in; one that
-stops matching because a user moved it is skipped by the version check.
+## Progress: slow, stuck, failed
 
-Why: the user acted on a set they saw; a live set makes `total` drift,
-lets progress go backwards, and makes "resume at 30,000" meaningless
-because moved deals drop out of the filter and shift every position.
+`GET /bulk-moves/:pid` reads only committed columns, so it is true after any
+restart. Besides counts, `percent`, rate and ETA, it derives `state`:
+`running` (a chunk committed in the last 10 s), `slow` (older than that),
+`retrying` (an attempt failed, retry scheduled with backoff), `stuck` (no
+commit for 60 s and no retry pending — longer than the lease, so it means no
+worker took over), `waiting` (behind another job in the workspace),
+`completed`, `failed` (with the reason). Observed after a real `kill -9`:
+`running` → `slow` → `stuck` → `completed` once a worker returned.
 
-Consequence: the snapshot is taken when the worker starts the job (normally
-within seconds of the request), not at the exact moment of the click, and
-it costs one `bulk_job_items` row per deal (a few MB per 50k job).
+## Isolation, and the hole it leaves
 
-## Isolation
-
-_Implemented._
-
-- **Between workspaces:** at most one job per workspace is snapshotting or
-  running. The claim skips a queued job whose workspace already has an
-  active one, and the partial unique index `one_running_job_per_workspace`
-  rejects the loser if two workers race (tested). A busy tenant queues
-  behind itself instead of taking more worker capacity.
-- **Within a workspace:** short chunk transactions (`BULK_CHUNK_SIZE`,
-  default 500) with a pause between chunks (`BULK_CHUNK_PAUSE_MS`, default
-  200 ms). The pause is `bulk_jobs.next_run_at`, so a paused job holds no
-  connection or lock, and an idle worker sleeps exactly until the next job
-  is due (capped at the poll interval) rather than a whole poll interval.
-  Measured: of a 49,900-deal move's 22.4 s, about 20 s is deliberate pause
-  (100 chunks × 200 ms) — the database work itself is a few seconds.
-- Pacing is one deployment setting for all workspaces, validated at
-  startup. Per-workspace overrides were considered and dropped: isolation
-  comes from the per-workspace concurrency cap, not from per-tenant values.
-- **The hole:** every workspace still shares one Postgres instance — its
-  connection pool, CPU, I/O and WAL. Pacing limits how hard one job pushes,
-  but a heavy job still raises everyone's latency somewhat.
+- **Between workspaces:** at most one job per workspace is active — the
+  claim skips a queued job whose workspace is busy, and the partial unique
+  index `one_running_job_per_workspace` rejects a racing second claim. A
+  heavy tenant queues behind itself instead of taking more capacity.
+- **Within a workspace:** short chunk transactions with a pause between
+  chunks (`BULK_CHUNK_PAUSE_MS`, 200 ms) held in `next_run_at`, so a paused
+  job holds no connection or lock and other jobs interleave.
+- **Measured** (BENCHMARKS.md): during a 50,000-deal move, reads in the same
+  workspace stayed at p95 16.9 ms / p99 25.8 ms (16.8 / 26.2 without the
+  job); writes rose about 6 ms at p95. The other workspace looked the same.
+- **The hole:** all workspaces share one Postgres — CPU, I/O, WAL, connection
+  pool. Pacing bounds one job's pressure; it does not remove it, and nothing
+  limits the total across many workspaces' jobs except the worker count.
 
 ## What breaks at 10× (500,000-row move, 20M opportunities)
 
-_Analysis; to be checked against benchmarks._
-
-1. **First to fail: write amplification on `opportunities`.** `stages_pid`
-   is in two indexes, so every move rewrites three index entries and cannot
-   use Postgres's in-place (HOT) updates, plus a transition row with three
-   indexes of its own. A 500k move is millions of index writes: WAL volume,
-   replica lag, table bloat. Fix: adaptive pacing driven by replica lag and
-   p99 latency, tuned autovacuum on `opportunities`.
-2. **Snapshot of 500k rows in one transaction** is a long transaction that
-   holds back vacuum. Fix: build it in batches pinned to one point in time.
-3. **Unbounded growth** of `stage_transitions_logs` and `bulk_job_items`.
-   Fix: monthly partitions; drop items some days after a job finishes.
-4. **Filters with no supporting index** scan 20M rows. Fix: add indexes for
-   the filters actually used — each one slows every move (item 1).
-5. **Partitioning `opportunities` later** needs the partition key in the
-   primary key, i.e. `(workspaces_pid, opportunities_pid)`. That pair is
-   already unique and every foreign key uses it, so the change is contained.
-
-Measured so far (Apple Silicon laptop, Postgres in Docker): seeding the
-500k workspace takes about 37 s; a page of the largest stage (110k deals) is
-served by `opp_stage_list` in under 1 ms; a 49,900-deal move takes 22.4 s
-with default pacing (snapshot 1 s), about 2,200 deals/s.
+1. **First: write amplification on `opportunities`.** `stages_pid` sits in two
+   indexes, so each move rewrites three index entries (no HOT update) plus a
+   three-index transition row. Half a million moves means millions of index
+   writes: WAL, replica lag, bloat. Fix: pace adaptively on replica lag and
+   p99, tune autovacuum for the table.
+2. **The 500k snapshot in one transaction** holds back vacuum. Fix: build it
+   in batches pinned to one snapshot (`pg_export_snapshot`).
+3. **Unbounded growth** of transition logs and job items. Fix: monthly
+   partitions; drop items after a retention period.
+4. **Unindexed filters** scan 20M rows. Fix: index the filters people use —
+   each index slows every move (item 1).
+5. **Partitioning `opportunities`** needs `(workspaces_pid,
+opportunities_pid)` as its key; that pair is already unique and used by
+   every foreign key, so the change is contained.
 
 ## What I would do with another week (ranked)
 
-_Preliminary; revisited at the end._
-
-1. Adaptive pacing from measured latency and replica lag instead of a fixed
+1. **Adaptive pacing** from measured p99 and replica lag instead of a fixed
    pause.
-2. Batched snapshot for very large moves.
-3. Partitioning for `stage_transitions_logs` and item cleanup.
-4. Cancel endpoint for running jobs.
-5. Real authentication: workspace from the user's token instead of a header.
+2. **Lease heartbeat** with a shorter lease, so a worker killed mid-chunk is
+   replaced in seconds rather than after the full 30 s lease.
+3. **Batched snapshot** for very large moves.
+4. **Partitioning and retention** for transition logs and job items.
+5. **Cancel endpoint** for running jobs.
+6. **Real authentication:** workspace from the user's token, not a header.
 
 ## Assumptions
 
-- Tenant scoping via the `X-Workspace-Id` header, as the brief allows;
-  workspaces and their pipelines are created through `POST /workspaces`.
+- Tenant scoping by `X-Workspace-Id`, as the brief allows (unknown or deleted
+  workspace → `404`; no authentication); workspaces and
+  pipelines are created through `POST /workspaces`.
 - Amounts are integers in minor units with an ISO currency; a value-range
   filter must name its currency.
-- Creating an opportunity is not a stage change, so it records no
-  transition; moving a deal to the stage it is already in is a no-op.
+- Creating a deal is not a stage change (no transition); moving a deal to
+  its current stage is a no-op.
 - The 50,000 limit is checked when the snapshot is built, keeping the submit
-  request cheap; a job over the limit fails with a clear error.
+  request cheap (about 100 ms).

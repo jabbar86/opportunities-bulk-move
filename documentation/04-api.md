@@ -6,11 +6,19 @@ at `http://localhost:3000/docs`.
 
 ## Tenant scoping
 
-Every request needs an `X-Workspace-Id` header containing a workspace UUID.
-A missing or malformed header returns `400`. Only the format is checked: every
-query filters by the workspace, so an unknown id simply matches nothing, and
-the composite `(workspaces_pid, …)` foreign keys reject writes that would
-point at another workspace's stage or owner.
+Every request except `/workspaces` and `/health` needs an `X-Workspace-Id`
+header. `WorkspaceGuard` checks it before anything else runs:
+
+| Header                                     | Result                    |
+| ------------------------------------------ | ------------------------- |
+| Missing or not a UUID                      | `400`                     |
+| A UUID with no workspace, or a deleted one | `404 Workspace not found` |
+| An existing workspace                      | The request goes through  |
+
+Beyond that, every query filters by the workspace, and the composite
+`(workspaces_pid, …)` foreign keys reject writes that would point at another
+workspace's stage or owner, so data can't cross workspaces even if a check
+were missed.
 
 ## Workspaces
 

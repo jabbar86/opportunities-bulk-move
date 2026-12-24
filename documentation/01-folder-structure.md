@@ -25,7 +25,7 @@ opportunities-bulk-move/
 │   ├── common/
 │   │   ├── dto/pagination.query.ts    Shared ?limit= & ?cursor= query
 │   │   ├── idempotency-key.decorator.ts  @IdempotencyKey(): reads the Idempotency-Key header
-│   │   └── workspace-id.decorator.ts  @WorkspaceId(): reads and validates X-Workspace-Id
+│   │   └── workspace-id.decorator.ts  WorkspaceGuard (400/404) and @WorkspaceId() for X-Workspace-Id
 │   ├── health/
 │   │   └── health.controller.ts  GET /health
 │   ├── bulk-moves/               Part 2: bulk stage move
@@ -40,7 +40,9 @@ opportunities-bulk-move/
 │   │   └── utils/permanent-job-error.ts  Failures that are not retried
 │   ├── worker/                   Worker process: module and polling loop
 │   ├── tools/
-│   │   └── verify-bulk-job.ts    npm run job:verify: invariants of a finished job
+│   │   ├── job-checks.ts         What "a finished bulk move is correct" means (shared)
+│   │   ├── verify-bulk-job.ts    npm run job:verify: run those checks on one job
+│   │   └── benchmark.ts          npm run benchmark: bulk move, latency, kill-and-resume
 │   ├── workspaces/               Workspaces API: tenant + pipeline stages (constants/ holds the default pipeline)
 │   ├── owners/                   Owners API (same layout as opportunities, no utils/)
 │   └── opportunities/            Part 1 API
@@ -59,6 +61,7 @@ opportunities-bulk-move/
 │   ├── bulk-move-worker.e2e-spec.ts  Worker: snapshot, filters, limits, cap, fencing, crash + retry
 │   ├── bulk-moves.e2e-spec.ts    Bulk move submit: idempotency (incl. forced race), validation, isolation
 │   ├── pipelines-seeder.e2e-spec.ts  Seeder: counts, funnel, 18-month spread, re-runs
+│   ├── workspace-guard.e2e-spec.ts  Unknown/deleted/malformed X-Workspace-Id on every endpoint
 │   ├── fixtures.ts               Fresh workspace/stages/owner per test; addDeals, queueJob helpers
 │   ├── database.e2e-spec.ts      App connects to the test schema on Postgres 18
 │   ├── global-setup.ts           Refuses unless APP_ENV is local/test; recreates and migrates the test schema
@@ -68,7 +71,10 @@ opportunities-bulk-move/
 │   ├── pre-commit                lint-staged, then typecheck
 │   ├── commit-msg                commitlint (Conventional Commits)
 │   └── pre-push                  npm test
-├── docker-compose.yml            Postgres 18 on localhost:5433
+├── benchmarks/                   Raw benchmark results (JSON), summarised in BENCHMARKS.md
+├── Dockerfile                    dev (tests) and runtime (API, worker, migrate, seed) images
+├── .dockerignore
+├── docker-compose.yml            Postgres, migrate, seed, API, worker, tests
 ├── .env.example                  Environment variables and their defaults (copy to .env)
 ├── package.json                  Scripts, dependencies, lint-staged config
 ├── tsconfig.json                 TypeScript settings (ESM, nodenext, strict)
