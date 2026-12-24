@@ -60,7 +60,7 @@ The `pipelines` seeder creates the dataset the brief asks for:
 | `Seed: Acme (large)` | 12     | 50     | `SEED_LARGE_OPPORTUNITIES` (500,000) |
 | `Seed: Small 1`–`5`  | 6      | 5      | `SEED_SMALL_OPPORTUNITIES` (3,000)   |
 
-- Deals follow a funnel: 22% in New Lead down to 3% in each closed stage.
+- Deals follow a funnel: 21% in New Lead down to 3% in each closed stage.
   Closed Won/Lost deals are `won`/`lost`; the rest are mostly `open`, some
   `abandoned`. About 80% INR, 10% USD, 10% EUR.
 - `created_at` is spread over the last 548 days (~18 months). Each pid is a

@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-12-24T13:15:39.301Z",
+  "measuredAt": "2026-12-24T14:59:08.536Z",
   "hardware": {
-    "host": "Apple M4 × 10, 16 GiB, darwin 25.5.0",
-    "node": "v24.14.0",
-    "docker": "4 CPUs, 4123439104 bytes memory, 20.10.23"
+    "host": "Apple M5 × 10, 16 GiB, darwin 25.4.0",
+    "node": "v24.24.0",
+    "docker": "10 CPUs, 8321712128 bytes memory, 29.4.0"
   },
   "config": {
     "chunkSize": 500,
@@ -13,100 +13,100 @@
     "baselineSeconds": 20
   },
   "bulk": {
-    "jobPid": "01a2a82d-ecfc-7210-990b-c77bd3efb631",
+    "jobPid": "01a2a88d-f31c-78b3-ad9b-b8f3e3f53d5c",
     "total": 50000,
     "moved": 50000,
     "skipped": 0,
-    "wallClockSeconds": 51.9,
-    "workerSeconds": 51.8,
-    "dealsPerSecond": 963,
+    "wallClockSeconds": 28.6,
+    "workerSeconds": 28.6,
+    "dealsPerSecond": 1746,
     "pauseSecondsIncluded": 20
   },
   "interactive": {
     "baseline": {
       "same": {
         "reads": {
-          "requests": 4784,
+          "requests": 22976,
           "errors": 0,
-          "p50": 6.2,
-          "p95": 16.8,
-          "p99": 26.2,
-          "max": 152.5
+          "p50": 1.8,
+          "p95": 3.2,
+          "p99": 5.7,
+          "max": 51
         },
         "writes": {
-          "requests": 1195,
+          "requests": 5742,
           "errors": 0,
-          "p50": 32.8,
-          "p95": 56.3,
-          "p99": 93.7,
-          "max": 316.9
+          "p50": 5.4,
+          "p95": 8.7,
+          "p99": 14.7,
+          "max": 118.3
         }
       },
       "other": {
         "reads": {
-          "requests": 4781,
+          "requests": 23023,
           "errors": 0,
-          "p50": 6.2,
-          "p95": 16.5,
-          "p99": 24.9,
-          "max": 211.3
+          "p50": 1.8,
+          "p95": 3.2,
+          "p99": 5.8,
+          "max": 69
         },
         "writes": {
-          "requests": 1195,
+          "requests": 5754,
           "errors": 0,
-          "p50": 32.9,
-          "p95": 58.7,
-          "p99": 93,
-          "max": 357.8
+          "p50": 5.4,
+          "p95": 8.7,
+          "p99": 14.3,
+          "max": 92.1
         }
       }
     },
     "duringBulk": {
       "same": {
         "reads": {
-          "requests": 12331,
+          "requests": 34022,
           "errors": 0,
-          "p50": 6.3,
-          "p95": 16.9,
-          "p99": 25.8,
-          "max": 321.4
+          "p50": 1.8,
+          "p95": 3,
+          "p99": 4.9,
+          "max": 84.5
         },
         "writes": {
-          "requests": 3081,
+          "requests": 8504,
           "errors": 0,
-          "p50": 34.5,
-          "p95": 62.3,
-          "p99": 95.4,
-          "max": 500.6
+          "p50": 5.3,
+          "p95": 8,
+          "p99": 12,
+          "max": 92.9
         }
       },
       "other": {
         "reads": {
-          "requests": 12357,
+          "requests": 34065,
           "errors": 0,
-          "p50": 6.3,
-          "p95": 16.9,
-          "p99": 25.6,
-          "max": 194.3
+          "p50": 1.8,
+          "p95": 3,
+          "p99": 5,
+          "max": 78.1
         },
         "writes": {
-          "requests": 3088,
+          "requests": 8515,
           "errors": 0,
-          "p50": 34.2,
-          "p95": 62.9,
-          "p99": 92,
-          "max": 369.6
+          "p50": 5.3,
+          "p95": 8,
+          "p99": 12,
+          "max": 88.4
         }
       }
     }
   },
   "resume": {
     "betweenChunks": {
-      "jobPid": "01a2a82e-b998-7530-a8e0-cea40249ef5d",
+      "jobPid": "01a2a88e-639a-7590-a7b7-fef4073414fa",
       "leaseHeldAfterKill": false,
       "processedAtKill": 25000,
-      "secondsUntilResumed": 0.8,
-      "secondsKillToComplete": 10.9,
+      "secondsUntilResumed": 0.6,
+      "secondsKillToComplete": 11.9,
       "total": 50000,
       "moved": 50000,
       "skipped": 0,
@@ -144,11 +144,11 @@
       ]
     },
     "midChunk": {
-      "jobPid": "01a2a82f-e79b-70b8-ae42-cbac0ea2957c",
+      "jobPid": "01a2a88e-c462-761b-b6c5-7a9514792e71",
       "leaseHeldAfterKill": true,
       "processedAtKill": 25000,
       "secondsUntilResumed": 30,
-      "secondsKillToComplete": 40.1,
+      "secondsKillToComplete": 41.4,
       "total": 50000,
       "moved": 50000,
       "skipped": 0,

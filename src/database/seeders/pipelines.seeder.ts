@@ -21,10 +21,12 @@ export const HISTORY_DAYS = 548;
 
 // A sales funnel: most deals sit in the early stages.
 const LARGE_PIPELINE: StageSeed[] = [
-  { name: 'New Lead', weight: 22 },
+  { name: 'New Lead', weight: 21 },
   { name: 'Contacted', weight: 16 },
   { name: 'Qualified', weight: 13 },
-  { name: 'Discovery Call', weight: 10 },
+  // The benchmark moves 50,000 deals out of this stage, so its share must stay
+  // comfortably above 10% of the default 500,000.
+  { name: 'Discovery Call', weight: 11 },
   { name: 'Demo Scheduled', weight: 8 },
   { name: 'Demo Done', weight: 7 },
   { name: 'Proposal Sent', weight: 6 },

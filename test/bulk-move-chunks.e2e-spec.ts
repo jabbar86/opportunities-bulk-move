@@ -345,6 +345,38 @@ describe('Bulk move chunks (e2e)', () => {
     expect((await job(jobPid)).processed).toBe(10);
   });
 
+  it('gives a slow chunk its full pause, counted from the end of its work', async () => {
+    const tenant = await createTenant(dataSource);
+    await addDeals(dataSource, tenant, 25, 0);
+    await queueJob(dataSource, tenant, {}, 1);
+    await runner.runOnce(tenant.workspacesPid); // snapshot
+    const paced = new ChunkService(dataSource, {
+      ...CONFIG,
+      chunkPauseMs: 2000,
+    });
+    const claimed = await queue.claim(tenant.workspacesPid);
+
+    // Make the chunk slow by holding the lock on one of its deals.
+    const [locked] = await dealsIn(tenant, 0);
+    const blocker = dataSource.createQueryRunner();
+    await blocker.connect();
+    await blocker.startTransaction();
+    await blocker.query(
+      `SELECT 1 FROM opportunities WHERE opportunities_pid = $1 FOR UPDATE`,
+      [locked.opportunities_pid],
+    );
+    const chunk = paced.process(claimed!);
+    await delay(1000);
+    await blocker.rollbackTransaction();
+    await blocker.release();
+    await chunk;
+
+    // Counted from the start of the chunk, only about 1000 ms would be left.
+    const due = await queue.nextDueInMs(tenant.workspacesPid);
+    expect(due).toBeGreaterThan(1500);
+    expect(due).toBeLessThanOrEqual(2000);
+  });
+
   it('skips the rest when the target stage is deleted mid-job', async () => {
     const tenant = await createTenant(dataSource);
     await addDeals(dataSource, tenant, 15, 0);
