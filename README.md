@@ -1,18 +1,169 @@
-# opportunities-bulk-move
+# Opportunities Bulk Move
 
-In a CRM, an opportunity is a deal that sits in one stage of a sales pipeline.
-Users often need to select a large set of deals and move them all to another
-stage at once.
+Opportunities Bulk Move is a NestJS backend that moves large sets of CRM
+**opportunities** (deals) from one pipeline stage to another in a single
+action. A user submits a filter and a target stage, gets a job handle back
+immediately, and follows the progress while up to **50,000** opportunities are
+moved in the background.
 
-The goal of this project is to build a backend service that does this for up to
-50,000 opportunities in a single action. The user submits a filter and a target
-stage, gets a job handle back immediately, and can follow the progress while the
-work happens in the background.
-
-The move should:
+The move must:
 
 - apply only once, even if the same request is retried
 - finish correctly if the worker is killed partway through
 - report real progress, so users can tell slow, stuck and failed apart
 - stay correct while users move the same opportunities by hand
 - avoid slowing down other requests or other workspaces
+
+> **Full documentation:** see the [Documentation Table of Contents](documentation/00-documentation.md).
+
+---
+
+## Tech Stack (summary)
+
+| Area          | Technology                             |
+| ------------- | -------------------------------------- |
+| Framework     | NestJS 12 (TypeScript 6, Node 24, ESM) |
+| Relational DB | PostgreSQL 18 via TypeORM 1.1 + pg     |
+| API docs      | @nestjs/swagger (OpenAPI at `/docs`)   |
+| Testing       | Vitest 5 + Supertest                   |
+| Lint / format | oxlint (type-aware) + Prettier         |
+| Git hooks     | husky + lint-staged + commitlint       |
+| Build         | nest build (tsc)                       |
+| Local infra   | Docker Compose (Postgres)              |
+
+See [Technical Stack](documentation/02-tech-stack.md) for the complete dependency list with versions.
+
+---
+
+## Prerequisites
+
+- **Node.js** 24.15+ (see `.nvmrc`)
+- **Docker** with Compose v2 (runs PostgreSQL; no local Postgres install needed)
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env` (not committed). The same file configures both
+the Postgres container (docker compose reads `.env` automatically) and the app
+(loaded at startup with Node's `process.loadEnvFile`). Values already set in
+the environment take precedence over `.env`, and every variable has a local
+default, so the project also runs without a `.env` file.
+
+| Variable       | Purpose                                                            | Default         |
+| -------------- | ------------------------------------------------------------------ | --------------- |
+| `APP_ENV`      | `local`, `test` or `production`; tests refuse to run in production | `local`         |
+| `DB_HOST`      | PostgreSQL host                                                    | `localhost`     |
+| `DB_PORT`      | PostgreSQL port (also the host port Docker publishes)              | `5433`          |
+| `DB_USERNAME`  | PostgreSQL user (also creates it in the container)                 | `app`           |
+| `DB_PASSWORD`  | PostgreSQL password                                                | `app`           |
+| `DB_DATABASE`  | PostgreSQL database name                                           | `opportunities` |
+| `DB_SCHEMA`    | Schema the app works in (tests use `test`)                         | `public`        |
+| `DB_POOL_SIZE` | Maximum connections in the pool                                    | `10`            |
+| `PORT`         | Application port                                                   | `3000`          |
+
+Changing `DB_USERNAME`, `DB_PASSWORD` or `DB_DATABASE` after the container was
+first created requires resetting its volume (`docker compose down -v`).
+
+See [Local Setup](documentation/03-local-setup.md) for details.
+
+---
+
+## Local Development
+
+```bash
+# 1. Install dependencies and create your .env
+npm install
+cp .env.example .env
+
+# 2. Start PostgreSQL 18 in Docker (localhost:5433) and wait until healthy
+npm run db:up
+
+# 3. Start the dev server (watch mode)
+npm run start:dev
+
+# 4. Run the tests (in a separate `test` schema of the same database)
+npm test
+```
+
+On a successful boot the server listens on `http://localhost:3000`.
+
+### Available scripts
+
+| Script                | Description                                       |
+| --------------------- | ------------------------------------------------- |
+| `npm run build`       | Compile TypeScript to `dist/` via `nest build`    |
+| `npm run start`       | Run the application via the Nest CLI              |
+| `npm run start:dev`   | Run with watch mode (hot reload)                  |
+| `npm run start:debug` | Run with debug + watch mode                       |
+| `npm run start:prod`  | Run the production build (`node dist/main`)       |
+| `npm run db:up`       | Start PostgreSQL in Docker and wait until healthy |
+| `npm run lint`        | Run oxlint with type-aware rules                  |
+| `npm run format`      | Format code with Prettier                         |
+| `npm run typecheck`   | Type-check without emitting files                 |
+| `npm test`            | Run all tests with Vitest                         |
+| `npm run test:watch`  | Run tests in watch mode                           |
+| `npm run test:cov`    | Run tests with a coverage report                  |
+| `npm run test:debug`  | Run tests with the Node inspector attached        |
+
+---
+
+## Server URLs
+
+| Service      | URL                            | Notes                     |
+| ------------ | ------------------------------ | ------------------------- |
+| Health check | `http://localhost:3000/health` | Returns `{"status":"ok"}` |
+| Swagger docs | `http://localhost:3000/docs`   | OpenAPI/Swagger UI        |
+
+---
+
+## Project Structure (overview)
+
+```
+opportunities-bulk-move/
+├── src/
+│   ├── config/            # .env loading and APP_ENV validation
+│   ├── database/          # TypeORM connection config
+│   ├── health/            # Health check endpoint
+│   ├── app.module.ts      # Root NestJS module
+│   ├── swagger.ts         # OpenAPI setup
+│   └── main.ts            # Application bootstrap
+├── test/                  # End-to-end tests (Vitest + Supertest)
+├── documentation/         # This project's documentation
+├── docker-compose.yml     # PostgreSQL 18 for local development
+└── package.json
+```
+
+See [Folder Structure](documentation/01-folder-structure.md) for a detailed breakdown of every folder.
+
+---
+
+## Docker
+
+```bash
+# Start PostgreSQL (same as npm run db:up)
+docker compose up -d --wait postgres
+
+# Open a psql shell
+docker compose exec postgres psql -U app -d opportunities
+
+# Stop, keeping data / remove everything including data
+docker compose stop
+docker compose down -v
+```
+
+Docker Compose currently runs **PostgreSQL only** (`postgres:18.7-alpine`,
+published on host port `5433` so it doesn't clash with a local Postgres on
+`5432`). The application runs on the host with `npm run start:dev`.
+
+---
+
+## Documentation
+
+The complete documentation set lives in [`documentation/`](documentation/). Start at the [Table of Contents](documentation/00-documentation.md).
+
+Key documents:
+
+- [Folder Structure](documentation/01-folder-structure.md) — every directory and key file
+- [Technical Stack](documentation/02-tech-stack.md) — complete dependency inventory
+- [Local Setup](documentation/03-local-setup.md) — run Postgres in Docker, connect the app, run the tests
