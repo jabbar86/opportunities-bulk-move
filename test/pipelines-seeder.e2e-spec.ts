@@ -66,7 +66,7 @@ describe('pipelines seeder (e2e)', () => {
 
     expect(deals).toHaveLength(12);
     expect(deals.every((count) => count > 0)).toBe(true);
-    // Weights are 22% for New Lead and 3% for the last stages.
+    // Weights are 21% for New Lead and 3% for the last stages.
     expect(deals[0]).toBeGreaterThan(deals[11] * 3);
   });
 
