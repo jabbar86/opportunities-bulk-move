@@ -50,11 +50,31 @@ again is a no-op. Entities never change the schema (`synchronize: false`).
 
 ```sh
 npm run seeder:run              # every seeder in src/database/seeders/index.ts
-npm run seeder:run -- <name>    # one seeder by name
+npm run seeder:run -- pipelines # one seeder by name
 ```
 
+The `pipelines` seeder creates the dataset the brief asks for:
+
+| Workspace            | Stages | Owners | Opportunities                        |
+| -------------------- | ------ | ------ | ------------------------------------ |
+| `Seed: Acme (large)` | 12     | 50     | `SEED_LARGE_OPPORTUNITIES` (500,000) |
+| `Seed: Small 1`–`5`  | 6      | 5      | `SEED_SMALL_OPPORTUNITIES` (3,000)   |
+
+- Deals follow a funnel: 22% in New Lead down to 3% in each closed stage.
+  Closed Won/Lost deals are `won`/`lost`; the rest are mostly `open`, some
+  `abandoned`. About 80% INR, 10% USD, 10% EUR.
+- `created_at` is spread over the last 548 days (~18 months). Each pid is a
+  UUIDv7 for that same moment, so pid order follows creation time.
+- Rows are generated inside Postgres (`INSERT … SELECT generate_series`), in
+  pid order so indexes are appended to rather than written at random. On an
+  Apple Silicon laptop with Docker, the large workspace takes about 37s.
+- Re-running replaces only the `Seed:` workspaces (deleting the previous
+  500k rows adds about 40s); workspaces created through the API are kept.
+- It finishes with `ANALYZE`, and prints each workspace's `X-Workspace-Id`.
+  Stage and owner ids: `GET /workspaces/<id>` and `GET /owners`.
+
 Seeders refuse to run unless `APP_ENV=local`, and each runs in its own
-transaction. No seeders are registered yet.
+transaction, so a failed run leaves nothing behind.
 
 ## Connect the app
 

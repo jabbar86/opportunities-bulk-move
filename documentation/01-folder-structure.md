@@ -9,13 +9,15 @@ opportunities-bulk-move/
 │   ├── config/
 │   │   ├── load-env.ts           Loads .env into process.env (environment wins)
 │   │   ├── app-env.ts            Reads and validates APP_ENV
-│   │   └── bulk-move.config.ts   Reads and validates BULK_CHUNK_SIZE / BULK_CHUNK_PAUSE_MS
+│   │   ├── bulk-move.config.ts   Reads and validates BULK_CHUNK_SIZE / BULK_CHUNK_PAUSE_MS
+│   │   └── read-int-env.ts       Shared integer env-var parsing with range checks
 │   ├── database/
 │   │   ├── database.config.ts    TypeORM connection options from the DB_* variables
 │   │   ├── entities/             One TypeORM entity per table (columns only, no relations)
 │   │   ├── migrations/           Hand-written SQL migrations; index.ts lists them in order
 │   │   ├── postgres.ts           Postgres error-code helpers
 │   │   ├── seeders/              Development data seeders; index.ts lists them in run order
+│   │   │   └── pipelines.seeder.ts   1 large (500k) + 5 small workspaces, per the brief
 │   │   ├── run-migrations.ts     Apply / revert migrations for a given schema
 │   │   ├── migrate.ts            CLI for npm run migration:run / migration:revert
 │   │   └── seed.ts               CLI for npm run seeder:run (refuses unless APP_ENV=local)
@@ -38,6 +40,7 @@ opportunities-bulk-move/
 │   ├── opportunities.e2e-spec.ts Part 1 API: tenant isolation, concurrent moves, pagination
 │   ├── workspaces.e2e-spec.ts    Workspaces API and the full flow through the API
 │   ├── owners.e2e-spec.ts        Owners API: unique email, isolation, pagination, use in opportunities
+│   ├── pipelines-seeder.e2e-spec.ts  Seeder: counts, funnel, 18-month spread, re-runs
 │   ├── fixtures.ts               Creates a fresh workspace, stages and owner per test
 │   ├── database.e2e-spec.ts      App connects to the test schema on Postgres 18
 │   ├── global-setup.ts           Refuses unless APP_ENV is local/test; recreates and migrates the test schema
