@@ -34,6 +34,11 @@ FOR UPDATE SKIP LOCKED)`. It bumps `lease_epoch` (a fencing token) and
   counts. The moves and the cursor commit together or not at all, so the next
   worker resumes exactly at `cursor_seq`.
 
+**Why `seq` and not `opportunities_pid` as the cursor?** Keyset on the pid
+would be equally correct and save a column. We chose `seq` because each chunk
+is a fixed primary key range and the cursor is also the processed count. The
+cost is numbering the rows once, at snapshot time.
+
 **Indexes.** Chunks read `bulk_job_items` by its primary key
 `(bulk_jobs_pid, seq)`, so every chunk costs the same; deals are updated by
 primary key. The snapshot uses `opp_stage_list (workspaces_pid, stages_pid,
@@ -126,10 +131,11 @@ worker took over), `waiting` (behind another job in the workspace),
   heavy tenant queues behind itself instead of taking more capacity.
 - **Within a workspace:** short chunk transactions with a pause between
   chunks (`BULK_CHUNK_PAUSE_MS`, 200 ms) held in `next_run_at`, so a paused
-  job holds no connection or lock and other jobs interleave.
+  job holds no connection or lock and other jobs interleave. The pause counts
+  from the end of a chunk's work, so a slow chunk can't use it up.
 - **Measured** (BENCHMARKS.md): during a 50,000-deal move, reads in the same
-  workspace stayed at p95 16.9 ms / p99 25.8 ms (16.8 / 26.2 without the
-  job); writes rose about 6 ms at p95. The other workspace looked the same.
+  workspace were at p95 3.0 ms / p99 4.9 ms (3.2 / 5.7 without the job) and
+  writes at 8.0 / 12.0 ms (8.7 / 14.7). The other workspace looked the same.
 - **The hole:** all workspaces share one Postgres — CPU, I/O, WAL, connection
   pool. Pacing bounds one job's pressure; it does not remove it, and nothing
   limits the total across many workspaces' jobs except the worker count.
@@ -171,5 +177,8 @@ opportunities_pid)` as its key; that pair is already unique and used by
   filter must name its currency.
 - Creating a deal is not a stage change (no transition); moving a deal to
   its current stage is a no-op.
+- Stage and status are independent. A move changes only the stage. Deals of
+  any status can be moved, and moving to Closed Won does not mark a deal
+  `won`. Callers narrow by status with the filter.
 - The 50,000 limit is checked when the snapshot is built, keeping the submit
   request cheap (about 100 ms).

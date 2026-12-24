@@ -205,7 +205,7 @@ holding the deal's lock at that very moment (the chunk waits, then skips).
 If the worker dies mid-chunk, that chunk rolls back completely; the next
 worker continues from `processed`, so every deal is moved exactly once.
 
-On the seeded 500k workspace, moving 49,900 deals took 22.4 s with the
+On the seeded 500k workspace, moving 50,000 deals took 28.6 s with the
 default settings, about 20 s of which is the deliberate pause between the
 100 chunks.
 
