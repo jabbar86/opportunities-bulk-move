@@ -7,6 +7,8 @@ const VARIABLES = [
   'BULK_LEASE_SECONDS',
   'BULK_MAX_ATTEMPTS',
   'WORKER_POLL_INTERVAL_MS',
+  'BULK_SLOW_AFTER_SECONDS',
+  'BULK_STUCK_AFTER_SECONDS',
 ];
 
 describe('bulkMoveConfig', () => {
@@ -28,6 +30,8 @@ describe('bulkMoveConfig', () => {
       leaseSeconds: 30,
       maxAttempts: 5,
       pollIntervalMs: 1_000,
+      slowAfterSeconds: 10,
+      stuckAfterSeconds: 60,
     });
   });
 

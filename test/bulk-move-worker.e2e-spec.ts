@@ -1,8 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
-import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import type { BulkMoveFilter } from '../src/bulk-moves/interfaces/bulk-move-filter.interface.js';
 import { BulkJobQueue } from '../src/bulk-moves/services/bulk-job-queue.service.js';
 import { BulkJobRunner } from '../src/bulk-moves/services/bulk-job-runner.service.js';
 import { SnapshotService } from '../src/bulk-moves/services/snapshot.service.js';
@@ -11,7 +9,7 @@ import {
   type BulkMoveConfig,
 } from '../src/config/bulk-move.config.js';
 import { WorkerModule } from '../src/worker/worker.module.js';
-import { createTenant, type Tenant } from './fixtures.js';
+import { addDeals, createTenant, queueJob } from './fixtures.js';
 
 const CONFIG: BulkMoveConfig = {
   chunkSize: 500,
@@ -20,6 +18,8 @@ const CONFIG: BulkMoveConfig = {
   leaseSeconds: 30,
   maxAttempts: 2,
   pollIntervalMs: 50,
+  slowAfterSeconds: 10,
+  stuckAfterSeconds: 60,
 };
 
 interface JobState {
@@ -58,56 +58,6 @@ describe('Bulk move worker (e2e)', () => {
     await close();
   });
 
-  // Inserts deals directly; each spec says which stage (by index) and any
-  // column overrides.
-  async function addDeals(
-    tenant: Tenant,
-    count: number,
-    stage: number,
-    columns: Partial<{
-      status: string;
-      currency: string;
-      amount_minor: number;
-      created_at: string;
-    }> = {},
-  ): Promise<void> {
-    await dataSource.query(
-      `INSERT INTO opportunities
-         (workspaces_pid, stages_pid, owners_pid, name, amount_minor, currency, status, created_at)
-       SELECT $1, $2, $3, 'Deal ' || n, $5, $6, $7, coalesce($8::timestamptz, now())
-       FROM generate_series(1, $4::int) AS n`,
-      [
-        tenant.workspacesPid,
-        tenant.stagesPids[stage],
-        tenant.ownersPid,
-        count,
-        columns.amount_minor ?? 1000,
-        columns.currency ?? 'INR',
-        columns.status ?? 'open',
-        columns.created_at ?? null,
-      ],
-    );
-  }
-
-  async function queueJob(
-    tenant: Tenant,
-    filter: BulkMoveFilter,
-    targetStage = 1,
-  ): Promise<string> {
-    const [row] = await dataSource.query<{ bulk_jobs_pid: string }[]>(
-      `INSERT INTO bulk_jobs
-         (workspaces_pid, idempotency_key, request_hash, filter, target_stages_pid)
-       VALUES ($1, $2, 'test', $3, $4) RETURNING bulk_jobs_pid`,
-      [
-        tenant.workspacesPid,
-        randomUUID(),
-        JSON.stringify(filter),
-        tenant.stagesPids[targetStage],
-      ],
-    );
-    return row.bulk_jobs_pid;
-  }
-
   async function jobState(bulkJobsPid: string): Promise<JobState> {
     const [row] = await dataSource.query<JobState[]>(
       `SELECT status, total, failed_attempts, last_error, lease_expires_at,
@@ -136,10 +86,10 @@ describe('Bulk move worker (e2e)', () => {
   describe('snapshot', () => {
     it('freezes the matching deals, numbered in pid order, leaving out those already in the target', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 4, 0);
-      await addDeals(tenant, 2, 1); // already in the target stage
-      await addDeals(tenant, 3, 2);
-      const jobPid = await queueJob(tenant, {}, 1);
+      await addDeals(dataSource, tenant, 4, 0);
+      await addDeals(dataSource, tenant, 2, 1); // already in the target stage
+      await addDeals(dataSource, tenant, 3, 2);
+      const jobPid = await queueJob(dataSource, tenant, {}, 1);
 
       expect(await runner.runOnce(tenant.workspacesPid)).toBe(true);
 
@@ -177,17 +127,20 @@ describe('Bulk move worker (e2e)', () => {
         amount_minor: 3000,
         created_at: '2026-03-15T00:00:00Z',
       };
-      await addDeals(tenant, 3, 0, match);
-      await addDeals(tenant, 1, 2, match); // wrong stage
-      await addDeals(tenant, 1, 0, { ...match, status: 'won' });
-      await addDeals(tenant, 1, 0, { ...match, currency: 'INR' });
-      await addDeals(tenant, 1, 0, { ...match, amount_minor: 9000 });
-      await addDeals(tenant, 1, 0, {
+      await addDeals(dataSource, tenant, 3, 0, match);
+      await addDeals(dataSource, tenant, 1, 2, match); // wrong stage
+      await addDeals(dataSource, tenant, 1, 0, { ...match, status: 'won' });
+      await addDeals(dataSource, tenant, 1, 0, { ...match, currency: 'INR' });
+      await addDeals(dataSource, tenant, 1, 0, {
+        ...match,
+        amount_minor: 9000,
+      });
+      await addDeals(dataSource, tenant, 1, 0, {
         ...match,
         created_at: '2025-01-01T00:00:00Z',
       });
-      await addDeals(other, 5, 0, match);
-      const jobPid = await queueJob(tenant, {
+      await addDeals(dataSource, other, 5, 0, match);
+      const jobPid = await queueJob(dataSource, tenant, {
         stagesPid: tenant.stagesPids[0],
         ownersPid: tenant.ownersPid,
         status: 'open',
@@ -205,8 +158,8 @@ describe('Bulk move worker (e2e)', () => {
 
     it('completes at once when nothing matches', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 3, 1); // all already in the target
-      const jobPid = await queueJob(tenant, {}, 1);
+      await addDeals(dataSource, tenant, 3, 1); // all already in the target
+      const jobPid = await queueJob(dataSource, tenant, {}, 1);
 
       await runner.runOnce(tenant.workspacesPid);
 
@@ -219,8 +172,8 @@ describe('Bulk move worker (e2e)', () => {
 
     it('fails the job when the filter matches more than the limit', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, CONFIG.maxItems + 1, 0);
-      const jobPid = await queueJob(tenant, {});
+      await addDeals(dataSource, tenant, CONFIG.maxItems + 1, 0);
+      const jobPid = await queueJob(dataSource, tenant, {});
 
       await runner.runOnce(tenant.workspacesPid);
 
@@ -235,8 +188,8 @@ describe('Bulk move worker (e2e)', () => {
 
     it('fails the job when the target stage was deleted after submission', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 2, 0);
-      const jobPid = await queueJob(tenant, {}, 1);
+      await addDeals(dataSource, tenant, 2, 0);
+      const jobPid = await queueJob(dataSource, tenant, {}, 1);
       await dataSource.query(
         `UPDATE stages SET is_deleted = true WHERE stages_pid = $1`,
         [tenant.stagesPids[1]],
@@ -254,22 +207,29 @@ describe('Bulk move worker (e2e)', () => {
   describe('claiming', () => {
     it('runs one job per workspace at a time; the next waits in the queue', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 2, 0);
-      const first = await queueJob(tenant, {});
-      const second = await queueJob(tenant, {});
+      await addDeals(dataSource, tenant, 2, 0);
+      const first = await queueJob(dataSource, tenant, {});
+      const second = await queueJob(dataSource, tenant, {});
 
+      // Snapshot of the first job; the second may not start meanwhile.
       await runner.runOnce(tenant.workspacesPid);
-      // The first job is running, so the second may not start.
-      expect(await runner.runOnce(tenant.workspacesPid)).toBe(false);
-
       expect((await jobState(first)).status).toBe('running');
       expect((await jobState(second)).status).toBe('queued');
+
+      // The next unit goes to the first job (its only chunk), finishing it.
+      await runner.runOnce(tenant.workspacesPid);
+      expect((await jobState(first)).status).toBe('completed');
+      expect((await jobState(second)).status).toBe('queued');
+
+      // Only now does the second job start.
+      await runner.runOnce(tenant.workspacesPid);
+      expect((await jobState(second)).status).not.toBe('queued');
     });
 
     it('lets a worker whose lease was taken over write nothing', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 2, 0);
-      const jobPid = await queueJob(tenant, {});
+      await addDeals(dataSource, tenant, 2, 0);
+      const jobPid = await queueJob(dataSource, tenant, {});
       const stale = await queue.claim(tenant.workspacesPid);
       // The first worker stalls past its lease and a second one takes over.
       await dataSource.query(
@@ -319,8 +279,8 @@ describe('Bulk move worker (e2e)', () => {
 
     it('rolls back a snapshot that fails part-way, then retries it after a backoff', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 3, 0);
-      const jobPid = await queueJob(tenant, {});
+      await addDeals(dataSource, tenant, 3, 0);
+      const jobPid = await queueJob(dataSource, tenant, {});
       const repair = await breakSnapshotCommit(jobPid);
 
       try {
@@ -357,8 +317,8 @@ describe('Bulk move worker (e2e)', () => {
 
     it('fails the job after too many failures in a row', async () => {
       const tenant = await createTenant(dataSource);
-      await addDeals(tenant, 1, 0);
-      const jobPid = await queueJob(tenant, {});
+      await addDeals(dataSource, tenant, 1, 0);
+      const jobPid = await queueJob(dataSource, tenant, {});
       const build = vi
         .spyOn(snapshots, 'build')
         .mockRejectedValue(new Error('database unavailable'));

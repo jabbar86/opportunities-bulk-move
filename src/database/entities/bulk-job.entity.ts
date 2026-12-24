@@ -81,6 +81,10 @@ export class BulkJob {
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 
+  // When a worker first claimed the job; NULL while queued.
+  @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
+  startedAt: Date | null;
+
   @Column({ name: 'last_progress_at', type: 'timestamptz', nullable: true })
   lastProgressAt: Date | null;
 

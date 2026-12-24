@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
+import type { BulkMoveFilter } from '../src/bulk-moves/interfaces/bulk-move-filter.interface.js';
 
 export interface Tenant {
   workspacesPid: string;
@@ -31,4 +33,58 @@ export async function createTenant(
     stagesPids: stages.map((stage) => stage.stages_pid),
     ownersPid: owner.owners_pid,
   };
+}
+
+export interface DealColumns {
+  status: string;
+  currency: string;
+  amount_minor: number;
+  created_at: string;
+}
+
+// Inserts `count` deals into the tenant's stage at index `stage`.
+export async function addDeals(
+  dataSource: DataSource,
+  tenant: Tenant,
+  count: number,
+  stage: number,
+  columns: Partial<DealColumns> = {},
+): Promise<void> {
+  await dataSource.query(
+    `INSERT INTO opportunities
+       (workspaces_pid, stages_pid, owners_pid, name, amount_minor, currency, status, created_at)
+     SELECT $1, $2, $3, 'Deal ' || n, $5, $6, $7, coalesce($8::timestamptz, now())
+     FROM generate_series(1, $4::int) AS n`,
+    [
+      tenant.workspacesPid,
+      tenant.stagesPids[stage],
+      tenant.ownersPid,
+      count,
+      columns.amount_minor ?? 1000,
+      columns.currency ?? 'INR',
+      columns.status ?? 'open',
+      columns.created_at ?? null,
+    ],
+  );
+}
+
+// Inserts a queued bulk job directly, bypassing the API.
+export async function queueJob(
+  dataSource: DataSource,
+  tenant: Tenant,
+  filter: BulkMoveFilter,
+  targetStage = 1,
+): Promise<string> {
+  const [row] = await dataSource.query<{ bulk_jobs_pid: string }[]>(
+    `INSERT INTO bulk_jobs
+       (workspaces_pid, idempotency_key, request_hash, filter, target_stages_pid)
+     VALUES ($1, $2, 'test', $3, $4) RETURNING bulk_jobs_pid`,
+    [
+      tenant.workspacesPid,
+      randomUUID(),
+      JSON.stringify(filter),
+      tenant.stagesPids[targetStage],
+    ],
+  );
+  return row.bulk_jobs_pid;
 }

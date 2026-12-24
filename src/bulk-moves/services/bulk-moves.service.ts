@@ -1,15 +1,21 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
+import {
+  BULK_MOVE_CONFIG,
+  type BulkMoveConfig,
+} from '../../config/bulk-move.config.js';
 import { BulkJob } from '../../database/entities/bulk-job.entity.js';
 import { Stage } from '../../database/entities/stage.entity.js';
 import type { CreateBulkMoveDto } from '../dto/create-bulk-move.dto.js';
 import type { SubmitResult } from '../interfaces/submit-result.interface.js';
+import { jobProgress, type JobProgress } from '../utils/job-progress.js';
 import { normalizeFilter, requestHash } from '../utils/request-hash.js';
 
 @Injectable()
@@ -17,6 +23,7 @@ export class BulkMovesService {
   constructor(
     @InjectRepository(BulkJob) private readonly jobs: Repository<BulkJob>,
     @InjectRepository(Stage) private readonly stages: Repository<Stage>,
+    @Inject(BULK_MOVE_CONFIG) private readonly config: BulkMoveConfig,
   ) {}
 
   // Records a queued job and returns at once; the worker does the matching
@@ -88,6 +95,18 @@ export class BulkMovesService {
       throw new NotFoundException('Bulk move not found');
     }
     return job;
+  }
+
+  // Slow / stuck / waiting etc., derived from the job's committed columns.
+  async progressOf(job: BulkJob): Promise<JobProgress> {
+    const blockedByActiveJob =
+      job.status === 'queued' &&
+      (await this.jobs.existsBy({
+        workspacesPid: job.workspacesPid,
+        status: In(['snapshotting', 'running']),
+        bulkJobsPid: Not(job.bulkJobsPid),
+      }));
+    return jobProgress(job, new Date(), this.config, blockedByActiveJob);
   }
 
   private replay(job: BulkJob, hash: string): SubmitResult {

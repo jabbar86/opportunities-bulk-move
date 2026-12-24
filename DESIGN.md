@@ -8,15 +8,17 @@ well-behaved towards everything else.
 **Status.** Each section says what is **implemented** and what is
 **designed, not built yet**. This file is updated with every step.
 
-| Area                                                | Status      |
-| --------------------------------------------------- | ----------- |
-| Schema, migrations, seed data (1 × 500k + 5 small)  | Implemented |
-| Part 1 API (workspaces, owners, opportunities)      | Implemented |
-| Bulk move submit (idempotent) and progress read     | Implemented |
-| Worker process: claim, lease, fencing, snapshot     | Implemented |
-| Worker: chunked moves, pacing                       | Designed    |
-| Slow / stuck / failed states, kill-and-resume tests | Designed    |
-| Benchmarks                                          | Not started |
+| Area                                               | Status      |
+| -------------------------------------------------- | ----------- |
+| Schema, migrations, seed data (1 × 500k + 5 small) | Implemented |
+| Part 1 API (workspaces, owners, opportunities)     | Implemented |
+| Bulk move submit (idempotent) and progress read    | Implemented |
+| Worker process: claim, lease, fencing, snapshot    | Implemented |
+| Worker: chunked moves, pacing                      | Implemented |
+| Crash-and-resume tests (in-process)                | Implemented |
+| Slow / stuck / failed in the progress endpoint     | Implemented |
+| Kill the worker process mid-job and resume         | Implemented |
+| Benchmarks                                         | Not started |
 
 ## Data model in one paragraph
 
@@ -32,7 +34,7 @@ the service, so adding a value needs no migration.
 
 ## How the job is chunked, and how the cursor survives a restart
 
-_Steps 1–2 implemented; the move phase is designed._
+_Implemented._
 
 The job table is the queue: no Redis or broker, so job state and progress
 commit in the same transactions as the moves. A separate worker process
@@ -66,12 +68,22 @@ expected_stage_version)`, numbered `1..total` in pid order. Deals already
    mid-snapshot rolls everything back (tested with a failure injected after
    the items were inserted), so the retry rebuilds it from scratch.
    Measured on the seeded 500k workspace: **49,900 items in 1.5 s**.
-3. **Move phase.** Each chunk is a `seq` range of `BULK_CHUNK_SIZE` items
-   (default 500), handled in **one transaction** that updates the deals,
-   inserts their transition logs, records each item's outcome and advances
-   `bulk_jobs.cursor_seq`. The deal changes and the cursor commit together or
-   not at all, so after a kill the next worker resumes at
-   `seq > cursor_seq` with no gap and no double move.
+3. **Move phase** (implemented). Each chunk is a `seq` range of
+   `BULK_CHUNK_SIZE` items (default 500), handled in **one transaction**:
+   lock the job row (epoch check), then one statement that compare-and-sets
+   the deals, inserts their transition logs (`RETURNING old.stages_pid`
+   gives the from-stage), records each item's outcome, and finally advances
+   `cursor_seq` and the counts. The deal changes and the cursor commit
+   together or not at all, so after a kill the next worker resumes at
+   `seq > cursor_seq` with no gap and no double move. Tested by crashing
+   chunk 2 after its deals were updated: only chunk 1 remains applied, and
+   the resumed run moves all 25 deals exactly once (25 transitions, 25
+   distinct deals). Also done for real: `kill -9` of the worker process at
+   25,000 of 49,900 on the seeded data; a new worker resumed at 25,000 once
+   the lease expired and finished the other 24,900 in 10.8 s, and
+   `npm run job:verify` confirmed 49,900 moves, 49,900 distinct deals, no
+   repeats. If the target stage is deleted mid-job, the rest of the
+   snapshot is recorded as `skipped_target_deleted`.
 
 **Indexes that make it cheap.** Chunks read `bulk_job_items` by its primary
 key `(bulk_jobs_pid, seq)`, so the 100th chunk costs the same as the first.
@@ -136,7 +148,7 @@ _Implemented._
 
 ## Concurrency control on a single opportunity
 
-_Manual moves implemented; the job's side designed._
+_Implemented._
 
 `opportunities.stage_version` goes up by 1 on every stage change.
 
@@ -147,7 +159,7 @@ _Manual moves implemented; the job's side designed._
   always leave versions `1..n` with no gaps, each transition starting where
   the previous ended; of 5 concurrent moves with the same expected version,
   exactly one wins.
-- **Bulk job** (designed): compare-and-set, no long-held locks —
+- **Bulk job:** compare-and-set, no long-held locks —
   `UPDATE … SET stages_pid = target, stage_version = stage_version + 1 WHERE
 opportunities_pid = ? AND stage_version = expected_stage_version`.
 - **Collision.** If a user moves a deal after the snapshot, its version no
@@ -157,17 +169,55 @@ opportunities_pid = ? AND stage_version = expected_stage_version`.
   wins**: it is the more recent and more deliberate decision, and the job
   never overwrites it. A version counter is used rather than checking the
   current stage because a deal moved A → B → A would look untouched.
+  Every skip is recorded with its reason: `skipped_conflict`,
+  `skipped_already_in_target` (a user moved it there themselves) or
+  `skipped_not_found` (deleted).
+- **The test that would fail without it.** Two tests: a deal changed by hand
+  after the snapshot, and a manual move still holding the row lock while the
+  chunk runs (the chunk is observed blocking, then skips). Removing the
+  `stage_version = expected_stage_version` condition makes both fail — the
+  job overwrites the user's move. On the seeded data, a deal moved by hand
+  through the API during a 49,900-deal job kept its manual stage and was
+  recorded as `skipped_conflict`.
 - **Backstop.** `stage_transitions_logs` is unique on
   `(workspaces_pid, opportunities_pid, stage_version)` and, for job moves,
   on `(bulk_jobs_pid, opportunities_pid)`: a replayed chunk can never record
   a second transition or move a deal twice for the same job.
+
+## Observable progress: slow, stuck, failed
+
+_Implemented._
+
+`GET /bulk-moves/:pid` reads only committed columns of `bulk_jobs`, never a
+worker's memory, so it tells the truth after any restart and from any API
+instance. It returns `processed / total`, `moved`, `skipped`, `percent`,
+`ratePerSecond` and `etaSeconds` (measured from `started_at`, set when a
+worker first claims the job, so queue time isn't counted), and a derived
+`state` with a human-readable `stateReason`:
+
+| state                  | Rule                                                                 |
+| ---------------------- | -------------------------------------------------------------------- |
+| `queued` / `waiting`   | Not started; `waiting` = another job in this workspace is active     |
+| `running`              | Last chunk committed within `BULK_SLOW_AFTER_SECONDS` (10)           |
+| `slow`                 | Still progressing, but the last commit is older than that            |
+| `retrying`             | Last attempt failed, retry scheduled (`lastError`, `nextAttemptAt`)  |
+| `stuck`                | Due, no retry pending, no commit for `BULK_STUCK_AFTER_SECONDS` (60) |
+| `completed` / `failed` | Final; `failed` carries the reason                                   |
+
+The stuck threshold is longer than the lease (30 s) on purpose: by then a
+dead worker's lease has expired, so "stuck" means no worker took over, not
+just a slow chunk. The normal pause between chunks is not a retry. The rules
+are a pure function with unit tests for every state; observed live after a
+`kill -9` (short thresholds): `running` → `slow` after 4 s → `stuck` after
+9 s → `completed` once a new worker started.
 
 ## Snapshot vs live filter set
 
 _Implemented._
 
 **Snapshot.** The job moves exactly the deals that matched when its snapshot
-was built (`bulk_job_items`, one statement, so one consistent view). A deal that starts matching later is not pulled in; one that
+was built (`bulk_job_items`, one statement, so one consistent view). A
+deal that starts matching later is not pulled in; one that
 stops matching because a user moved it is skipped by the version check.
 
 Why: the user acted on a set they saw; a live set makes `total` drift,
@@ -180,16 +230,20 @@ it costs one `bulk_job_items` row per deal (a few MB per 50k job).
 
 ## Isolation
 
-_Cap implemented; pacing arrives with the move phase._
+_Implemented._
 
 - **Between workspaces:** at most one job per workspace is snapshotting or
   running. The claim skips a queued job whose workspace already has an
   active one, and the partial unique index `one_running_job_per_workspace`
   rejects the loser if two workers race (tested). A busy tenant queues
   behind itself instead of taking more worker capacity.
-- **Within a workspace:** short chunk transactions (`BULK_CHUNK_SIZE`, default 500) with a pause between chunks (`BULK_CHUNK_PAUSE_MS`, default 200 ms),
-  scheduled through `bulk_jobs.next_run_at` so a paused job holds no
-  connection (config implemented; used by the move phase).
+- **Within a workspace:** short chunk transactions (`BULK_CHUNK_SIZE`,
+  default 500) with a pause between chunks (`BULK_CHUNK_PAUSE_MS`, default
+  200 ms). The pause is `bulk_jobs.next_run_at`, so a paused job holds no
+  connection or lock, and an idle worker sleeps exactly until the next job
+  is due (capped at the poll interval) rather than a whole poll interval.
+  Measured: of a 49,900-deal move's 22.4 s, about 20 s is deliberate pause
+  (100 chunks × 200 ms) — the database work itself is a few seconds.
 - Pacing is one deployment setting for all workspaces, validated at
   startup. Per-workspace overrides were considered and dropped: isolation
   comes from the per-workspace concurrency cap, not from per-tenant values.
@@ -217,8 +271,10 @@ _Analysis; to be checked against benchmarks._
    primary key, i.e. `(workspaces_pid, opportunities_pid)`. That pair is
    already unique and every foreign key uses it, so the change is contained.
 
-Measured so far: seeding the 500k workspace takes about 37 s; a page of the
-largest stage (110k deals) is served by `opp_stage_list` in under 1 ms.
+Measured so far (Apple Silicon laptop, Postgres in Docker): seeding the
+500k workspace takes about 37 s; a page of the largest stage (110k deals) is
+served by `opp_stage_list` in under 1 ms; a 49,900-deal move takes 22.4 s
+with default pacing (snapshot 1 s), about 2,200 deals/s.
 
 ## What I would do with another week (ranked)
 

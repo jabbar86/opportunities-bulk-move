@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { ClaimedJob } from '../interfaces/claimed-job.interface.js';
 import { PermanentJobError } from '../utils/permanent-job-error.js';
 import { BulkJobQueue } from './bulk-job-queue.service.js';
+import { ChunkService } from './chunk.service.js';
 import { SnapshotService } from './snapshot.service.js';
 
 // Does one unit of work: claim a due job, advance it one step, release it.
@@ -14,6 +15,7 @@ export class BulkJobRunner {
   constructor(
     private readonly queue: BulkJobQueue,
     private readonly snapshots: SnapshotService,
+    private readonly chunks: ChunkService,
   ) {}
 
   // Returns false when no job was due, so the caller can back off.
@@ -40,6 +42,15 @@ export class BulkJobRunner {
         this.logger.log(
           `Job ${job.bulkJobsPid}: snapshot of ${outcome.total} in ${Date.now() - started}ms`,
         );
+      }
+      return;
+    }
+    if (job.status === 'running') {
+      const outcome = await this.chunks.process(job);
+      if (outcome.kind === 'lost_lease') {
+        this.logger.warn(`Lost the lease on job ${job.bulkJobsPid}`);
+      } else if (outcome.completed) {
+        this.logger.log(`Job ${job.bulkJobsPid}: completed`);
       }
       return;
     }

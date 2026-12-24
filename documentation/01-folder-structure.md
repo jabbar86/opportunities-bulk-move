@@ -32,11 +32,15 @@ opportunities-bulk-move/
 │   │   ├── services/bulk-moves.service.ts       Submit (idempotent) and read jobs (API)
 │   │   ├── services/bulk-job-queue.service.ts   Claim, fail and retry jobs; the table is the queue
 │   │   ├── services/snapshot.service.ts         Freeze matching deals into bulk_job_items
+│   │   ├── services/chunk.service.ts            Move one chunk: compare-and-set, logs, outcomes, cursor
 │   │   ├── services/bulk-job-runner.service.ts  One unit of work: claim, advance, release
 │   │   ├── utils/request-hash.ts Filter normalisation and the idempotency fingerprint
 │   │   ├── utils/filter-sql.ts   Filter → parameterised SQL conditions
+│   │   ├── utils/job-progress.ts Derives state (running/slow/stuck/…), rate and ETA
 │   │   └── utils/permanent-job-error.ts  Failures that are not retried
 │   ├── worker/                   Worker process: module and polling loop
+│   ├── tools/
+│   │   └── verify-bulk-job.ts    npm run job:verify: invariants of a finished job
 │   ├── workspaces/               Workspaces API: tenant + pipeline stages (constants/ holds the default pipeline)
 │   ├── owners/                   Owners API (same layout as opportunities, no utils/)
 │   └── opportunities/            Part 1 API
@@ -51,10 +55,11 @@ opportunities-bulk-move/
 │   ├── opportunities.e2e-spec.ts Part 1 API: tenant isolation, concurrent moves, pagination
 │   ├── workspaces.e2e-spec.ts    Workspaces API and the full flow through the API
 │   ├── owners.e2e-spec.ts        Owners API: unique email, isolation, pagination, use in opportunities
+│   ├── bulk-move-chunks.e2e-spec.ts  Move phase: collisions, lock wait, crash + resume, pacing
 │   ├── bulk-move-worker.e2e-spec.ts  Worker: snapshot, filters, limits, cap, fencing, crash + retry
 │   ├── bulk-moves.e2e-spec.ts    Bulk move submit: idempotency (incl. forced race), validation, isolation
 │   ├── pipelines-seeder.e2e-spec.ts  Seeder: counts, funnel, 18-month spread, re-runs
-│   ├── fixtures.ts               Creates a fresh workspace, stages and owner per test
+│   ├── fixtures.ts               Fresh workspace/stages/owner per test; addDeals, queueJob helpers
 │   ├── database.e2e-spec.ts      App connects to the test schema on Postgres 18
 │   ├── global-setup.ts           Refuses unless APP_ENV is local/test; recreates and migrates the test schema
 │   └── test-schema.ts            Name of the test schema

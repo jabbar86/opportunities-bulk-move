@@ -19,6 +19,7 @@
     "migration:run": "nest build && node dist/database/migrate.js run",
     "migration:revert": "nest build && node dist/database/migrate.js revert",
     "seeder:run": "nest build && node dist/database/seed.js",
+    "job:verify": "nest build && node dist/tools/verify-bulk-job.js",
     "lint": "oxlint --type-aware src/ test/",
     "test": "vitest run",
     "test:watch": "vitest",

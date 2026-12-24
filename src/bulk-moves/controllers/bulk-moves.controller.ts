@@ -71,7 +71,7 @@ export class BulkMovesController {
     res
       .status(created ? 202 : 200)
       .location(`/bulk-moves/${job.bulkJobsPid}`)
-      .json(BulkJobResponse.from(job));
+      .json(BulkJobResponse.from(job, await this.bulkMoves.progressOf(job)));
   }
 
   @Get(':bulkJobsPid')
@@ -81,8 +81,7 @@ export class BulkMovesController {
     @WorkspaceId() workspacesPid: string,
     @Param('bulkJobsPid', ParseUUIDPipe) bulkJobsPid: string,
   ): Promise<BulkJobResponse> {
-    return BulkJobResponse.from(
-      await this.bulkMoves.findOne(workspacesPid, bulkJobsPid),
-    );
+    const job = await this.bulkMoves.findOne(workspacesPid, bulkJobsPid);
+    return BulkJobResponse.from(job, await this.bulkMoves.progressOf(job));
   }
 }

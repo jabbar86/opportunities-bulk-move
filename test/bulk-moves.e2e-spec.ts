@@ -67,6 +67,11 @@ describe('Bulk moves (e2e)', () => {
 
     expect(response.body).toMatchObject({
       status: 'queued',
+      state: 'queued',
+      stateReason: 'Waiting for a worker',
+      percent: null,
+      ratePerSecond: null,
+      startedAt: null,
       filter: { stagesPid: tenant.stagesPids[0], status: 'open' },
       targetStagesPid: tenant.stagesPids[1],
       total: null,
@@ -84,6 +89,28 @@ describe('Bulk moves (e2e)', () => {
       .set('X-Workspace-Id', tenant.workspacesPid)
       .expect(200);
     expect(polled).toEqual(response.body);
+  });
+
+  it('reports waiting while another job in the workspace is active', async () => {
+    const tenant = await createTenant(dataSource);
+    await dataSource.query(
+      `INSERT INTO bulk_jobs
+         (workspaces_pid, idempotency_key, request_hash, filter, target_stages_pid, status, total)
+       VALUES ($1, $2, 'x', '{}', $3, 'running', 10)`,
+      [tenant.workspacesPid, randomUUID(), tenant.stagesPids[1]],
+    );
+
+    const { body } = await submit(
+      tenant,
+      randomUUID(),
+      moveBody(tenant),
+    ).expect(202);
+
+    expect(body).toMatchObject({
+      status: 'queued',
+      state: 'waiting',
+      stateReason: 'Waiting for another bulk move in this workspace to finish',
+    });
   });
 
   describe('idempotency', () => {
