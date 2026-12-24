@@ -1,7 +1,31 @@
 name: opportunities-bulk-move
 
+# `docker compose up --build` brings up Postgres, migrates it, seeds a small
+# dataset, starts the API and the bulk-move worker, and runs the test suite.
+# `docker compose up -d --wait postgres` (npm run db:up) starts only Postgres.
+#
 # Values come from .env (read automatically by docker compose); the defaults
 # after :- apply when .env is missing.
+
+# Connection settings for the app containers, which reach Postgres over the
+# compose network rather than the published host port.
+x-app-env: &app-env
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_USERNAME: ${DB_USERNAME:-app}
+  DB_PASSWORD: ${DB_PASSWORD:-app}
+  DB_DATABASE: ${DB_DATABASE:-opportunities}
+  DB_SCHEMA: public
+  APP_ENV: local
+  BULK_CHUNK_SIZE: ${BULK_CHUNK_SIZE:-500}
+  BULK_CHUNK_PAUSE_MS: ${BULK_CHUNK_PAUSE_MS:-200}
+
+x-app-image: &app-image
+  build:
+    context: .
+    target: runtime
+  image: opportunities-bulk-move:runtime
+
 services:
   postgres:
     image: postgres:18.7-alpine
@@ -25,6 +49,65 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # One-shot: applies pending migrations, then exits.
+  migrate:
+    <<: *app-image
+    command: ['node', 'dist/database/migrate.js', 'run']
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # One-shot: seeds a small dataset (the full 500k is `npm run seeder:run`).
+  seed:
+    <<: *app-image
+    command: ['node', 'dist/database/seed.js']
+    environment:
+      <<: *app-env
+      SEED_LARGE_OPPORTUNITIES: ${SEED_LARGE_OPPORTUNITIES_COMPOSE:-20000}
+      SEED_SMALL_OPPORTUNITIES: ${SEED_SMALL_OPPORTUNITIES_COMPOSE:-1000}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *app-image
+    environment: *app-env
+    ports:
+      # Override with API_PORT if 3000 is taken on the host.
+      - '${API_PORT:-3000}:3000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:3000/health || exit 1']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *app-image
+    command: ['node', 'dist/worker.js']
+    environment: *app-env
+    stop_signal: SIGTERM
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # One-shot: runs the test suite in its own schema, then exits.
+  tests:
+    build:
+      context: .
+      target: dev
+    image: opportunities-bulk-move:dev
+    command: ['npx', 'vitest', 'run']
+    environment:
+      <<: *app-env
+      APP_ENV: test
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   pgdata:
