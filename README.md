@@ -79,10 +79,13 @@ cp .env.example .env
 # 2. Start PostgreSQL 18 in Docker (localhost:5433) and wait until healthy
 npm run db:up
 
-# 3. Start the dev server (watch mode)
+# 3. Create the tables
+npm run migration:run
+
+# 4. Start the dev server (watch mode)
 npm run start:dev
 
-# 4. Run the tests (in a separate `test` schema of the same database)
+# 5. Run the tests (in a separate `test` schema of the same database)
 npm test
 ```
 
@@ -90,21 +93,24 @@ On a successful boot the server listens on `http://localhost:3000`.
 
 ### Available scripts
 
-| Script                | Description                                       |
-| --------------------- | ------------------------------------------------- |
-| `npm run build`       | Compile TypeScript to `dist/` via `nest build`    |
-| `npm run start`       | Run the application via the Nest CLI              |
-| `npm run start:dev`   | Run with watch mode (hot reload)                  |
-| `npm run start:debug` | Run with debug + watch mode                       |
-| `npm run start:prod`  | Run the production build (`node dist/main`)       |
-| `npm run db:up`       | Start PostgreSQL in Docker and wait until healthy |
-| `npm run lint`        | Run oxlint with type-aware rules                  |
-| `npm run format`      | Format code with Prettier                         |
-| `npm run typecheck`   | Type-check without emitting files                 |
-| `npm test`            | Run all tests with Vitest                         |
-| `npm run test:watch`  | Run tests in watch mode                           |
-| `npm run test:cov`    | Run tests with a coverage report                  |
-| `npm run test:debug`  | Run tests with the Node inspector attached        |
+| Script                           | Description                                                 |
+| -------------------------------- | ----------------------------------------------------------- |
+| `npm run build`                  | Compile TypeScript to `dist/` via `nest build`              |
+| `npm run start`                  | Run the application via the Nest CLI                        |
+| `npm run start:dev`              | Run with watch mode (hot reload)                            |
+| `npm run start:debug`            | Run with debug + watch mode                                 |
+| `npm run start:prod`             | Run the production build (`node dist/main`)                 |
+| `npm run db:up`                  | Start PostgreSQL in Docker and wait until healthy           |
+| `npm run migration:run`          | Apply pending migrations to `DB_SCHEMA`                     |
+| `npm run migration:revert`       | Undo the last applied migration                             |
+| `npm run seeder:run [-- <name>]` | Run all seeders, or one by name (only when `APP_ENV=local`) |
+| `npm run lint`                   | Run oxlint with type-aware rules                            |
+| `npm run format`                 | Format code with Prettier                                   |
+| `npm run typecheck`              | Type-check without emitting files                           |
+| `npm test`                       | Run all tests with Vitest                                   |
+| `npm run test:watch`             | Run tests in watch mode                                     |
+| `npm run test:cov`               | Run tests with a coverage report                            |
+| `npm run test:debug`             | Run tests with the Node inspector attached                  |
 
 ---
 
@@ -123,7 +129,7 @@ On a successful boot the server listens on `http://localhost:3000`.
 opportunities-bulk-move/
 ├── src/
 │   ├── config/            # .env loading and APP_ENV validation
-│   ├── database/          # TypeORM connection config
+│   ├── database/          # Connection config, entities, migrations, seeders
 │   ├── health/            # Health check endpoint
 │   ├── app.module.ts      # Root NestJS module
 │   ├── swagger.ts         # OpenAPI setup

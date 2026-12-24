@@ -35,6 +35,27 @@ Open a psql shell:
 docker compose exec postgres psql -U app -d opportunities
 ```
 
+## Create the tables
+
+```sh
+npm run migration:run      # apply pending migrations to DB_SCHEMA (default public)
+npm run migration:revert   # undo the last one
+```
+
+Migrations are hand-written SQL in `src/database/migrations/`, listed in order
+in `index.ts`. TypeORM records applied ones in a `migrations` table, so running
+again is a no-op. Entities never change the schema (`synchronize: false`).
+
+## Seed development data
+
+```sh
+npm run seeder:run              # every seeder in src/database/seeders/index.ts
+npm run seeder:run -- <name>    # one seeder by name
+```
+
+Seeders refuse to run unless `APP_ENV=local`, and each runs in its own
+transaction. No seeders are registered yet.
+
 ## Connect the app
 
 The app loads `.env` at startup, then connects through TypeORM using the
@@ -58,8 +79,9 @@ npm test
 
 Tests use the same database as the app but a separate **`test` schema**. At
 the start of every run, `test/global-setup.ts` drops and recreates that
-schema, so tests always start empty and can wipe tables freely without
-touching the data in `public`. The schema is left in place afterwards so a
+schema and applies all migrations to it, so tests always start with empty
+tables on the latest schema and can wipe tables freely without touching the
+data in `public`. The schema is left in place afterwards so a
 failed run can be inspected:
 
 ```sh
