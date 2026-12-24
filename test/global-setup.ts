@@ -1,10 +1,12 @@
 import { DataSource } from 'typeorm';
 import { appEnv } from '../src/config/app-env.js';
 import { databaseOptions } from '../src/database/database.config.js';
+import { runMigrations } from '../src/database/run-migrations.js';
 import { TEST_SCHEMA } from './test-schema.js';
 
-// Recreates the test schema once per run, so every run starts empty. It is
-// left in place afterwards so a failed run can be inspected.
+// Recreates the test schema once per run and migrates it, so every run starts
+// with empty tables on the latest schema. It is left in place afterwards so a
+// failed run can be inspected.
 export default async function setup(): Promise<void> {
   const env = appEnv();
   if (env !== 'local' && env !== 'test') {
@@ -21,4 +23,6 @@ export default async function setup(): Promise<void> {
   } finally {
     await dataSource.destroy();
   }
+
+  await runMigrations(TEST_SCHEMA);
 }
