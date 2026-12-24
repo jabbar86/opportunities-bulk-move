@@ -1,9 +1,8 @@
 # Bulk Move
 
 Moves up to 50,000 opportunities that match a filter into another stage, in
-the background. This page grows with each step; so far it covers submitting a
-job, reading its progress, and the worker's claim and snapshot phase. Moving
-the deals in chunks comes next.
+the background. This page grows with each step; it covers submitting a job,
+reading its progress, and the worker's snapshot and move phases.
 
 ## Submit
 
@@ -72,19 +71,67 @@ against the 500k-row workspace); matching and moving happen in the worker.
 
 `GET /bulk-moves/{bulkJobsPid}` returns the job, read from committed columns
 of `bulk_jobs` (never an in-memory counter), so it stays accurate across
-worker restarts:
+worker restarts.
 
-| Field              | Meaning                                                    |
-| ------------------ | ---------------------------------------------------------- |
-| `status`           | `queued`, `snapshotting`, `running`, `completed`, `failed` |
-| `total`            | Deals in the snapshot; `null` until the worker builds it   |
-| `processed`        | Deals handled so far (`moved + skipped`)                   |
-| `moved`, `skipped` | Committed outcomes                                         |
-| `lastError`        | Last failure message                                       |
-| `lastProgressAt`   | When the last chunk committed                              |
-| `finishedAt`       | When the job completed or failed                           |
+```json
+{
+  "status": "running",
+  "state": "slow",
+  "stateReason": "Still running, but the last progress was 12s ago",
+  "total": 49900,
+  "processed": 25000,
+  "moved": 24990,
+  "skipped": 10,
+  "percent": 50.1,
+  "ratePerSecond": 967,
+  "etaSeconds": 26,
+  "failedAttempts": 0,
+  "lastError": null,
+  "nextAttemptAt": null,
+  "startedAt": "…",
+  "lastProgressAt": "…",
+  "finishedAt": null
+}
+```
+
+`state` is what a user should look at:
+
+| state       | Meaning                                                                                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queued`    | Waiting for a worker                                                                                                                         |
+| `waiting`   | Another bulk move in this workspace is running; this one starts after it                                                                     |
+| `running`   | A chunk committed within the last `BULK_SLOW_AFTER_SECONDS` (10 s)                                                                           |
+| `slow`      | Still progressing, but the last commit is older than that                                                                                    |
+| `retrying`  | The last attempt failed; a retry is scheduled at `nextAttemptAt`                                                                             |
+| `stuck`     | Nothing committed for `BULK_STUCK_AFTER_SECONDS` (60 s) and no retry due: no worker is processing it (also: queued that long with no worker) |
+| `completed` | Done; `stateReason` gives moved and skipped counts                                                                                           |
+| `failed`    | Gave up; `stateReason` / `lastError` says why                                                                                                |
+
+`status` is the stored lifecycle (`queued`, `snapshotting`, `running`,
+`completed`, `failed`). `ratePerSecond` and `etaSeconds` are measured from
+`startedAt`, when a worker first picked the job up.
 
 Jobs from another workspace return `404`.
+
+## Verifying a finished job
+
+```sh
+npm run job:verify -- <bulkJobsPid>
+```
+
+Checks that the job is correct and exits 1 if not: every snapshot item has
+one outcome, `processed = total = moved + skipped`, exactly one transition
+per moved deal with no deal repeated, moved deals are in the target stage
+(unless moved again since), and every `skipped_conflict` deal really was
+changed by someone else.
+
+### Kill and resume
+
+Measured on the seeded workspace: a 49,900-deal job, the worker killed with
+`kill -9` at 25,000. The API reported `running`, then `slow`, then `stuck`
+(with shortened thresholds); a new worker resumed at 25,000 once the lease
+expired, finished the remaining 24,900 in 10.8 s, and `job:verify` passed
+every check.
 
 ## Worker
 
@@ -125,6 +172,39 @@ opportunities"`.
 
 A failure part-way rolls the whole snapshot back. On the seeded 500k
 workspace a 49,900-deal snapshot takes about 1.5 s.
+
+### Move phase
+
+After the snapshot the job is `running`, and each unit of work moves one
+chunk of `BULK_CHUNK_SIZE` items (`seq > processed`), all in one transaction:
+
+1. Each deal moves only if its `stage_version` still equals the version in
+   the snapshot (compare-and-set); its transition is logged with the job's
+   `bulkJobsPid`.
+2. Each item gets an outcome:
+
+   | Outcome                     | Meaning                                         |
+   | --------------------------- | ----------------------------------------------- |
+   | `moved`                     | Moved into the target stage                     |
+   | `skipped_conflict`          | Someone moved it after the snapshot; left alone |
+   | `skipped_already_in_target` | Someone already moved it into the target        |
+   | `skipped_not_found`         | The deal no longer exists                       |
+   | `skipped_target_deleted`    | The target stage was deleted mid-job            |
+
+3. `processed`, `moved` and `skipped` advance, and the job pauses for
+   `BULK_CHUNK_PAUSE_MS` before its next chunk (other jobs can run meanwhile),
+   or becomes `completed` after the last one.
+
+A manual move always wins: if a user moves a deal while the job is running,
+the job skips it instead of overwriting it, even if the manual move is
+holding the deal's lock at that very moment (the chunk waits, then skips).
+
+If the worker dies mid-chunk, that chunk rolls back completely; the next
+worker continues from `processed`, so every deal is moved exactly once.
+
+On the seeded 500k workspace, moving 49,900 deals took 22.4 s with the
+default settings, about 20 s of which is the deliberate pause between the
+100 chunks.
 
 ### Failures and retries
 

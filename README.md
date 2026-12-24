@@ -68,6 +68,8 @@ default, so the project also runs without a `.env` file.
 | `BULK_LEASE_SECONDS`       | How long a worker's claim on a job lasts (5–600)                   | `30`            |
 | `BULK_MAX_ATTEMPTS`        | Failures in a row before a job is marked failed (1–20)             | `5`             |
 | `WORKER_POLL_INTERVAL_MS`  | How often an idle worker looks for jobs (50–60000)                 | `1000`          |
+| `BULK_SLOW_AFTER_SECONDS`  | Progress older than this reports a job as `slow`                   | `10`            |
+| `BULK_STUCK_AFTER_SECONDS` | No progress for this long reports it as `stuck`                    | `60`            |
 | `SEED_LARGE_OPPORTUNITIES` | Opportunities in the large seed workspace                          | `500000`        |
 | `SEED_SMALL_OPPORTUNITIES` | Opportunities in each of the 5 small seed workspaces               | `3000`          |
 
@@ -117,6 +119,7 @@ On a successful boot the server listens on `http://localhost:3000`.
 | `npm run migration:run`          | Apply pending migrations to `DB_SCHEMA`                         |
 | `npm run migration:revert`       | Undo the last applied migration                                 |
 | `npm run seeder:run [-- <name>]` | Run all seeders, or one by name (only when `APP_ENV=local`)     |
+| `npm run job:verify -- <pid>`    | Check a finished bulk move is correct (exits 1 if not)          |
 | `npm run lint`                   | Run oxlint with type-aware rules                                |
 | `npm run format`                 | Format code with Prettier                                       |
 | `npm run typecheck`              | Type-check without emitting files                               |
@@ -169,6 +172,7 @@ opportunities-bulk-move/
 │   ├── opportunities/     # Part 1 API: controllers, services, dto, interfaces, utils
 │   ├── bulk-moves/        # Part 2: submit/poll API, and the job queue, snapshot and runner
 │   ├── worker/            # Worker process module and polling loop
+│   ├── tools/             # CLI tools (verify a finished bulk move)
 │   ├── owners/            # Owners API: controllers, services, dto, interfaces
 │   ├── workspaces/        # Workspaces API: creates a tenant with its pipeline stages
 │   ├── app.module.ts      # Root NestJS module
