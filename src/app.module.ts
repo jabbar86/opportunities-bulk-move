@@ -1,6 +1,7 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { APP_PIPE } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { BulkMovesModule } from './bulk-moves/bulk-moves.module.js';
 import { databaseOptions } from './database/database.config.js';
 import { HealthController } from './health/health.controller.js';
 import { OpportunitiesModule } from './opportunities/opportunities.module.js';
@@ -15,6 +16,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     WorkspacesModule,
     OwnersModule,
     OpportunitiesModule,
+    BulkMovesModule,
   ],
   controllers: [HealthController],
   providers: [
