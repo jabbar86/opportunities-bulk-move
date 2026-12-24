@@ -1,6 +1,7 @@
 # Table of Contents
 
-Design decisions and trade-offs are in [DESIGN.md](../DESIGN.md) at the repo root.
+Design decisions and trade-offs are in [DESIGN.md](../DESIGN.md), and measured
+numbers in [BENCHMARKS.md](../BENCHMARKS.md), both at the repo root.
 
 1. [Folder Structure](01-folder-structure.md) — every directory and key file
 2. [Technical Stack](02-tech-stack.md) — complete dependency inventory

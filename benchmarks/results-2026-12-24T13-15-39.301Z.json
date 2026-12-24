@@ -1,0 +1,224 @@
+{
+  "measuredAt": "2026-12-24T13:15:39.301Z",
+  "hardware": {
+    "host": "Apple M4 × 10, 16 GiB, darwin 25.5.0",
+    "node": "v24.14.0",
+    "docker": "4 CPUs, 4123439104 bytes memory, 20.10.23"
+  },
+  "config": {
+    "chunkSize": 500,
+    "chunkPauseMs": 200,
+    "leaseSeconds": 30,
+    "clientsPerWorkspace": 4,
+    "baselineSeconds": 20
+  },
+  "bulk": {
+    "jobPid": "01a2a82d-ecfc-7210-990b-c77bd3efb631",
+    "total": 50000,
+    "moved": 50000,
+    "skipped": 0,
+    "wallClockSeconds": 51.9,
+    "workerSeconds": 51.8,
+    "dealsPerSecond": 963,
+    "pauseSecondsIncluded": 20
+  },
+  "interactive": {
+    "baseline": {
+      "same": {
+        "reads": {
+          "requests": 4784,
+          "errors": 0,
+          "p50": 6.2,
+          "p95": 16.8,
+          "p99": 26.2,
+          "max": 152.5
+        },
+        "writes": {
+          "requests": 1195,
+          "errors": 0,
+          "p50": 32.8,
+          "p95": 56.3,
+          "p99": 93.7,
+          "max": 316.9
+        }
+      },
+      "other": {
+        "reads": {
+          "requests": 4781,
+          "errors": 0,
+          "p50": 6.2,
+          "p95": 16.5,
+          "p99": 24.9,
+          "max": 211.3
+        },
+        "writes": {
+          "requests": 1195,
+          "errors": 0,
+          "p50": 32.9,
+          "p95": 58.7,
+          "p99": 93,
+          "max": 357.8
+        }
+      }
+    },
+    "duringBulk": {
+      "same": {
+        "reads": {
+          "requests": 12331,
+          "errors": 0,
+          "p50": 6.3,
+          "p95": 16.9,
+          "p99": 25.8,
+          "max": 321.4
+        },
+        "writes": {
+          "requests": 3081,
+          "errors": 0,
+          "p50": 34.5,
+          "p95": 62.3,
+          "p99": 95.4,
+          "max": 500.6
+        }
+      },
+      "other": {
+        "reads": {
+          "requests": 12357,
+          "errors": 0,
+          "p50": 6.3,
+          "p95": 16.9,
+          "p99": 25.6,
+          "max": 194.3
+        },
+        "writes": {
+          "requests": 3088,
+          "errors": 0,
+          "p50": 34.2,
+          "p95": 62.9,
+          "p99": 92,
+          "max": 369.6
+        }
+      }
+    }
+  },
+  "resume": {
+    "betweenChunks": {
+      "jobPid": "01a2a82e-b998-7530-a8e0-cea40249ef5d",
+      "leaseHeldAfterKill": false,
+      "processedAtKill": 25000,
+      "secondsUntilResumed": 0.8,
+      "secondsKillToComplete": 10.9,
+      "total": 50000,
+      "moved": 50000,
+      "skipped": 0,
+      "verification": [
+        {
+          "name": "job completed",
+          "ok": true,
+          "detail": "completed"
+        },
+        {
+          "name": "processed = total = moved + skipped",
+          "ok": true,
+          "detail": "processed 50000, total 50000, moved 50000, skipped 0"
+        },
+        {
+          "name": "every item has an outcome; counts match the job",
+          "ok": true,
+          "detail": "moved"
+        },
+        {
+          "name": "one transition per moved deal, none repeated",
+          "ok": true,
+          "detail": "50000 transitions, 50000 distinct deals, 50000 moved"
+        },
+        {
+          "name": "moved deals are in the target stage (or moved again since)",
+          "ok": true,
+          "detail": "0 misplaced"
+        },
+        {
+          "name": "conflicts really were changed by someone else",
+          "ok": true,
+          "detail": "0 unexplained"
+        }
+      ]
+    },
+    "midChunk": {
+      "jobPid": "01a2a82f-e79b-70b8-ae42-cbac0ea2957c",
+      "leaseHeldAfterKill": true,
+      "processedAtKill": 25000,
+      "secondsUntilResumed": 30,
+      "secondsKillToComplete": 40.1,
+      "total": 50000,
+      "moved": 50000,
+      "skipped": 0,
+      "verification": [
+        {
+          "name": "job completed",
+          "ok": true,
+          "detail": "completed"
+        },
+        {
+          "name": "processed = total = moved + skipped",
+          "ok": true,
+          "detail": "processed 50000, total 50000, moved 50000, skipped 0"
+        },
+        {
+          "name": "every item has an outcome; counts match the job",
+          "ok": true,
+          "detail": "moved"
+        },
+        {
+          "name": "one transition per moved deal, none repeated",
+          "ok": true,
+          "detail": "50000 transitions, 50000 distinct deals, 50000 moved"
+        },
+        {
+          "name": "moved deals are in the target stage (or moved again since)",
+          "ok": true,
+          "detail": "0 misplaced"
+        },
+        {
+          "name": "conflicts really were changed by someone else",
+          "ok": true,
+          "detail": "0 unexplained"
+        }
+      ]
+    }
+  },
+  "verification": {
+    "bulk": [
+      {
+        "name": "job completed",
+        "ok": true,
+        "detail": "completed"
+      },
+      {
+        "name": "processed = total = moved + skipped",
+        "ok": true,
+        "detail": "processed 50000, total 50000, moved 50000, skipped 0"
+      },
+      {
+        "name": "every item has an outcome; counts match the job",
+        "ok": true,
+        "detail": "moved"
+      },
+      {
+        "name": "one transition per moved deal, none repeated",
+        "ok": true,
+        "detail": "50000 transitions, 50000 distinct deals, 50000 moved"
+      },
+      {
+        "name": "moved deals are in the target stage (or moved again since)",
+        "ok": true,
+        "detail": "0 misplaced"
+      },
+      {
+        "name": "conflicts really were changed by someone else",
+        "ok": true,
+        "detail": "0 unexplained"
+      }
+    ],
+    "allPassed": true
+  }
+}

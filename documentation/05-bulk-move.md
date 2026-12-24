@@ -115,6 +115,9 @@ Jobs from another workspace return `404`.
 
 ## Verifying a finished job
 
+See also [BENCHMARKS.md](../BENCHMARKS.md) for measured throughput, latency and
+kill-and-resume timings.
+
 ```sh
 npm run job:verify -- <bulkJobsPid>
 ```

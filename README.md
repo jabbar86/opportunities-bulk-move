@@ -15,22 +15,22 @@ The move must:
 - avoid slowing down other requests or other workspaces
 
 > **Full documentation:** see the [Documentation Table of Contents](documentation/00-documentation.md).
-> **Design decisions:** see [DESIGN.md](DESIGN.md).
+> **Design decisions:** see [DESIGN.md](DESIGN.md). **Measured numbers:** see [BENCHMARKS.md](BENCHMARKS.md).
 
 ---
 
 ## Tech Stack (summary)
 
-| Area          | Technology                             |
-| ------------- | -------------------------------------- |
-| Framework     | NestJS 12 (TypeScript 6, Node 24, ESM) |
-| Relational DB | PostgreSQL 18 via TypeORM 1.1 + pg     |
-| API docs      | @nestjs/swagger (OpenAPI at `/docs`)   |
-| Testing       | Vitest 5 + Supertest                   |
-| Lint / format | oxlint (type-aware) + Prettier         |
-| Git hooks     | husky + lint-staged + commitlint       |
-| Build         | nest build (tsc)                       |
-| Local infra   | Docker Compose (Postgres)              |
+| Area          | Technology                                    |
+| ------------- | --------------------------------------------- |
+| Framework     | NestJS 12 (TypeScript 6, Node 24, ESM)        |
+| Relational DB | PostgreSQL 18 via TypeORM 1.1 + pg            |
+| API docs      | @nestjs/swagger (OpenAPI at `/docs`)          |
+| Testing       | Vitest 5 + Supertest                          |
+| Lint / format | oxlint (type-aware) + Prettier                |
+| Git hooks     | husky + lint-staged + commitlint              |
+| Build         | nest build (tsc)                              |
+| Local infra   | Docker Compose (Postgres, API, worker, tests) |
 
 See [Technical Stack](documentation/02-tech-stack.md) for the complete dependency list with versions.
 
@@ -39,7 +39,7 @@ See [Technical Stack](documentation/02-tech-stack.md) for the complete dependenc
 ## Prerequisites
 
 - **Node.js** 24.15+ (see `.nvmrc`)
-- **Docker** with Compose v2 (runs PostgreSQL; no local Postgres install needed)
+- **Docker** with Compose v2 (runs everything with one command; no local Postgres install needed)
 
 ---
 
@@ -106,27 +106,28 @@ On a successful boot the server listens on `http://localhost:3000`.
 
 ### Available scripts
 
-| Script                           | Description                                                     |
-| -------------------------------- | --------------------------------------------------------------- |
-| `npm run build`                  | Compile TypeScript to `dist/` via `nest build`                  |
-| `npm run start`                  | Run the application via the Nest CLI                            |
-| `npm run start:dev`              | Run with watch mode (hot reload)                                |
-| `npm run start:debug`            | Run with debug + watch mode                                     |
-| `npm run start:prod`             | Run the production build (`node dist/main`)                     |
-| `npm run start:worker`           | Run the bulk-move worker from the build (`node dist/worker.js`) |
-| `npm run start:worker:dev`       | Run the worker in watch mode                                    |
-| `npm run db:up`                  | Start PostgreSQL in Docker and wait until healthy               |
-| `npm run migration:run`          | Apply pending migrations to `DB_SCHEMA`                         |
-| `npm run migration:revert`       | Undo the last applied migration                                 |
-| `npm run seeder:run [-- <name>]` | Run all seeders, or one by name (only when `APP_ENV=local`)     |
-| `npm run job:verify -- <pid>`    | Check a finished bulk move is correct (exits 1 if not)          |
-| `npm run lint`                   | Run oxlint with type-aware rules                                |
-| `npm run format`                 | Format code with Prettier                                       |
-| `npm run typecheck`              | Type-check without emitting files                               |
-| `npm test`                       | Run all tests with Vitest                                       |
-| `npm run test:watch`             | Run tests in watch mode                                         |
-| `npm run test:cov`               | Run tests with a coverage report                                |
-| `npm run test:debug`             | Run tests with the Node inspector attached                      |
+| Script                           | Description                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| `npm run build`                  | Compile TypeScript to `dist/` via `nest build`                                 |
+| `npm run start`                  | Run the application via the Nest CLI                                           |
+| `npm run start:dev`              | Run with watch mode (hot reload)                                               |
+| `npm run start:debug`            | Run with debug + watch mode                                                    |
+| `npm run start:prod`             | Run the production build (`node dist/main`)                                    |
+| `npm run start:worker`           | Run the bulk-move worker from the build (`node dist/worker.js`)                |
+| `npm run start:worker:dev`       | Run the worker in watch mode                                                   |
+| `npm run db:up`                  | Start PostgreSQL in Docker and wait until healthy                              |
+| `npm run migration:run`          | Apply pending migrations to `DB_SCHEMA`                                        |
+| `npm run migration:revert`       | Undo the last applied migration                                                |
+| `npm run seeder:run [-- <name>]` | Run all seeders, or one by name (only when `APP_ENV=local`)                    |
+| `npm run job:verify -- <pid>`    | Check a finished bulk move is correct (exits 1 if not)                         |
+| `npm run benchmark`              | Measure bulk move, interactive latency and kill-and-resume (see BENCHMARKS.md) |
+| `npm run lint`                   | Run oxlint with type-aware rules                                               |
+| `npm run format`                 | Format code with Prettier                                                      |
+| `npm run typecheck`              | Type-check without emitting files                                              |
+| `npm test`                       | Run all tests with Vitest                                                      |
+| `npm run test:watch`             | Run tests in watch mode                                                        |
+| `npm run test:cov`               | Run tests with a coverage report                                               |
+| `npm run test:debug`             | Run tests with the Node inspector attached                                     |
 
 ---
 
@@ -181,7 +182,8 @@ opportunities-bulk-move/
 │   └── worker.ts          # Worker bootstrap
 ├── test/                  # End-to-end tests (Vitest + Supertest)
 ├── documentation/         # This project's documentation
-├── docker-compose.yml     # PostgreSQL 18 for local development
+├── Dockerfile             # dev and runtime images
+├── docker-compose.yml     # Postgres, migrate, seed, API, worker, tests
 └── package.json
 ```
 
@@ -191,21 +193,38 @@ See [Folder Structure](documentation/01-folder-structure.md) for a detailed brea
 
 ## Docker
 
+**One command** brings everything up on a clean machine — Postgres, migrations,
+a small seed dataset, the API, the bulk-move worker — and runs the test suite:
+
 ```bash
-# Start PostgreSQL (same as npm run db:up)
-docker compose up -d --wait postgres
-
-# Open a psql shell
-docker compose exec postgres psql -U app -d opportunities
-
-# Stop, keeping data / remove everything including data
-docker compose stop
-docker compose down -v
+docker compose up --build
 ```
 
-Docker Compose currently runs **PostgreSQL only** (`postgres:18.7-alpine`,
-published on host port `5433` so it doesn't clash with a local Postgres on
-`5432`). The application runs on the host with `npm run start:dev`.
+| Service    | What it does                                                       |
+| ---------- | ------------------------------------------------------------------ |
+| `postgres` | PostgreSQL 18.7, published on host port `5433`                     |
+| `migrate`  | Applies migrations, then exits                                     |
+| `seed`     | Seeds 1 workspace × 20,000 + 5 × 1,000 deals, then exits           |
+| `api`      | The API on `http://localhost:3000` (`API_PORT` to change the port) |
+| `worker`   | The bulk-move worker                                               |
+| `tests`    | Runs the full test suite in its own schema, then exits             |
+
+The seed prints each workspace's `X-Workspace-Id` (`docker compose logs seed`),
+and the test results are in `docker compose logs tests`. The API and worker
+keep running until `docker compose down`.
+
+```bash
+API_PORT=3100 docker compose up --build   # if port 3000 is taken
+docker compose up -d --wait postgres      # Postgres only (npm run db:up)
+docker compose exec postgres psql -U app -d opportunities
+docker compose down        # stop, keep data
+docker compose down -v     # also delete the data
+```
+
+The images are built in stages: `dev` (all dependencies, source and tests,
+used by `tests`) and `runtime` (production dependencies and the build only,
+used by everything else). The compose seed is deliberately small; the full
+500k dataset for benchmarks is `npm run seeder:run`.
 
 ---
 
