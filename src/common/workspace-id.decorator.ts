@@ -1,28 +1,61 @@
 import {
   BadRequestException,
+  type CanActivate,
   createParamDecorator,
   ExecutionContext,
+  Injectable,
+  NotFoundException,
 } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { isUUID } from 'class-validator';
 import type { Request } from 'express';
+import { DataSource } from 'typeorm';
+import { Workspace } from '../database/entities/workspace.entity.js';
 
 export const WORKSPACE_HEADER = 'X-Workspace-Id';
 
-// Reads the tenant from the X-Workspace-Id header. Only the format is checked
-// here: every query filters by this workspace, so an unknown id simply matches
-// nothing, and the composite foreign keys reject writes that would cross
-// workspaces.
-export const WorkspaceId = createParamDecorator(
-  (_data: unknown, context: ExecutionContext): string => {
-    const value = context
-      .switchToHttp()
-      .getRequest<Request>()
-      .header(WORKSPACE_HEADER);
+interface WorkspaceRequest extends Request {
+  workspacesPid?: string;
+}
+
+// Resolves the tenant for every tenant-scoped endpoint: the X-Workspace-Id
+// header must be a UUID (400) naming an existing, non-deleted workspace
+// (404). Without the existence check an unknown id would still be harmless —
+// every query filters by workspace — but would surface as misleading errors
+// such as "Opportunity not found" or an empty list.
+@Injectable()
+export class WorkspaceGuard implements CanActivate {
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<WorkspaceRequest>();
+    const value = request.header(WORKSPACE_HEADER);
     if (!value || !isUUID(value)) {
       throw new BadRequestException(
         `${WORKSPACE_HEADER} header must be a UUID`,
       );
     }
-    return value;
+    const exists = await this.dataSource.manager.existsBy(Workspace, {
+      workspacesPid: value,
+      isDeleted: false,
+    });
+    if (!exists) {
+      throw new NotFoundException('Workspace not found');
+    }
+    request.workspacesPid = value;
+    return true;
+  }
+}
+
+// The workspace resolved by WorkspaceGuard, which must guard the route.
+export const WorkspaceId = createParamDecorator(
+  (_data: unknown, context: ExecutionContext): string => {
+    const { workspacesPid } = context
+      .switchToHttp()
+      .getRequest<WorkspaceRequest>();
+    if (!workspacesPid) {
+      throw new Error('@WorkspaceId() used on a route without WorkspaceGuard');
+    }
+    return workspacesPid;
   },
 );

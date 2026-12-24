@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Post,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
@@ -24,6 +25,7 @@ import {
 } from '../../common/idempotency-key.decorator.js';
 import {
   WORKSPACE_HEADER,
+  WorkspaceGuard,
   WorkspaceId,
 } from '../../common/workspace-id.decorator.js';
 import { BulkJobResponse } from '../dto/bulk-job.response.js';
@@ -33,6 +35,10 @@ import { BulkMovesService } from '../services/bulk-moves.service.js';
 @ApiTags('bulk-moves')
 @ApiHeader({ name: WORKSPACE_HEADER, required: true, description: 'Tenant id' })
 @ApiBadRequestResponse({ description: 'Invalid input or missing header' })
+@ApiNotFoundResponse({
+  description: 'Workspace not found (or resource not found)',
+})
+@UseGuards(WorkspaceGuard)
 @Controller('bulk-moves')
 export class BulkMovesController {
   constructor(private readonly bulkMoves: BulkMovesService) {}

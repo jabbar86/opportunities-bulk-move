@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -21,6 +22,7 @@ import {
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import {
   WORKSPACE_HEADER,
+  WorkspaceGuard,
   WorkspaceId,
 } from '../../common/workspace-id.decorator.js';
 import { CreateOpportunityDto } from '../dto/create-opportunity.dto.js';
@@ -34,6 +36,10 @@ import { OpportunitiesService } from '../services/opportunities.service.js';
 @ApiTags('opportunities')
 @ApiHeader({ name: WORKSPACE_HEADER, required: true, description: 'Tenant id' })
 @ApiBadRequestResponse({ description: 'Invalid input or missing header' })
+@ApiNotFoundResponse({
+  description: 'Workspace not found (or resource not found)',
+})
+@UseGuards(WorkspaceGuard)
 @Controller()
 export class OpportunitiesController {
   constructor(private readonly opportunities: OpportunitiesService) {}
