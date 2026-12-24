@@ -143,8 +143,10 @@ export class ChunkService {
              failed_attempts = 0,
              last_progress_at = now(),
              -- Pacing: the job isn't due again until the pause has passed, so
-             -- it holds no connection meanwhile.
-             next_run_at = now() + make_interval(secs => $6::float8 / 1000),
+             -- it holds no connection meanwhile. clock_timestamp(), because
+             -- now() is when this transaction began: a slow chunk would use
+             -- up its own pause just when the database needs it.
+             next_run_at = clock_timestamp() + make_interval(secs => $6::float8 / 1000),
              lease_expires_at = NULL,
              updated_at = now()
          WHERE bulk_jobs_pid = $1`,
