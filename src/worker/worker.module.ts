@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BulkJobQueue } from '../bulk-moves/services/bulk-job-queue.service.js';
 import { BulkJobRunner } from '../bulk-moves/services/bulk-job-runner.service.js';
+import { ChunkService } from '../bulk-moves/services/chunk.service.js';
 import { SnapshotService } from '../bulk-moves/services/snapshot.service.js';
 import {
   BULK_MOVE_CONFIG,
@@ -19,6 +20,7 @@ import { BulkMoveWorker } from './bulk-move.worker.js';
     { provide: BULK_MOVE_CONFIG, useFactory: bulkMoveConfig },
     BulkJobQueue,
     SnapshotService,
+    ChunkService,
     BulkJobRunner,
     BulkMoveWorker,
   ],

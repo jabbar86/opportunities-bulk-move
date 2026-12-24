@@ -16,6 +16,10 @@ export interface BulkMoveConfig {
   maxAttempts: number;
   // How often an idle worker looks for work.
   pollIntervalMs: number;
+  // Progress older than this reports the job as slow.
+  slowAfterSeconds: number;
+  // No progress for this long (and no retry pending) reports it as stuck.
+  stuckAfterSeconds: number;
 }
 
 // Read from the BULK_* and WORKER_* variables. Throws on invalid values so a
@@ -33,6 +37,8 @@ export function bulkMoveConfig(): BulkMoveConfig {
     leaseSeconds: readIntEnv('BULK_LEASE_SECONDS', 30, 5, 600),
     maxAttempts: readIntEnv('BULK_MAX_ATTEMPTS', 5, 1, 20),
     pollIntervalMs: readIntEnv('WORKER_POLL_INTERVAL_MS', 1_000, 50, 60_000),
+    slowAfterSeconds: readIntEnv('BULK_SLOW_AFTER_SECONDS', 10, 1, 3_600),
+    stuckAfterSeconds: readIntEnv('BULK_STUCK_AFTER_SECONDS', 60, 1, 86_400),
   };
 }
 

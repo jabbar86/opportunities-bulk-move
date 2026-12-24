@@ -1,9 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { BulkJobQueue } from '../bulk-moves/services/bulk-job-queue.service.js';
 import { BulkJobRunner } from '../bulk-moves/services/bulk-job-runner.service.js';
 import {
   BULK_MOVE_CONFIG,
   type BulkMoveConfig,
 } from '../config/bulk-move.config.js';
+
+// Shortest idle sleep, so a job that is due but momentarily unclaimable
+// (another worker just took it) can't make the loop spin.
+const MIN_SLEEP_MS = 10;
 
 // Polls for due jobs and runs them one unit at a time until stopped.
 @Injectable()
@@ -14,6 +19,7 @@ export class BulkMoveWorker {
 
   constructor(
     private readonly runner: BulkJobRunner,
+    private readonly queue: BulkJobQueue,
     @Inject(BULK_MOVE_CONFIG) private readonly config: BulkMoveConfig,
   ) {}
 
@@ -31,7 +37,7 @@ export class BulkMoveWorker {
         );
       }
       if (!worked && !this.stopping) {
-        await this.sleep(this.config.pollIntervalMs);
+        await this.sleep(await this.idleDelayMs());
       }
     }
     this.logger.log('Stopped');
@@ -41,6 +47,21 @@ export class BulkMoveWorker {
   stop(): void {
     this.stopping = true;
     this.wakeUp?.();
+  }
+
+  // Sleeps until the next job is due, at most one poll interval. Without
+  // this, a job paused for BULK_CHUNK_PAUSE_MS between chunks would wait a
+  // whole poll interval instead.
+  private async idleDelayMs(): Promise<number> {
+    const poll = this.config.pollIntervalMs;
+    try {
+      const due = await this.queue.nextDueInMs();
+      return due === null
+        ? poll
+        : Math.min(poll, Math.max(MIN_SLEEP_MS, Math.ceil(due)));
+    } catch {
+      return poll;
+    }
   }
 
   private sleep(ms: number): Promise<void> {

@@ -26,9 +26,25 @@ interface JobRow {
   failed_attempts: number;
 }
 
-// Statuses a worker can make progress on. Running jobs are added when chunk
-// processing is implemented.
-const CLAIMABLE_STATUSES: BulkJobStatus[] = ['queued', 'snapshotting'];
+// Statuses a worker can make progress on.
+const CLAIMABLE_STATUSES: BulkJobStatus[] = [
+  'queued',
+  'snapshotting',
+  'running',
+];
+
+// Which jobs this worker could take, apart from being due. Shared by claim()
+// and nextDueInMs() so the two always agree; in particular a queued job
+// blocked by its workspace's active job never counts as waiting work.
+// $1 = statuses, $2 = optional workspace filter.
+const CLAIMABLE = `
+  c.status = ANY($1)
+  AND (c.lease_expires_at IS NULL OR c.lease_expires_at < now())
+  AND ($2::uuid IS NULL OR c.workspaces_pid = $2::uuid)
+  AND (c.status <> 'queued' OR NOT EXISTS (
+    SELECT 1 FROM bulk_jobs active
+    WHERE active.workspaces_pid = c.workspaces_pid
+      AND active.status IN ('snapshotting', 'running')))`;
 
 // The job table is the queue: no Redis or broker, so job state and progress
 // commit in the same transactions as the moves themselves.
@@ -56,19 +72,13 @@ export class BulkJobQueue {
         this.dataSource,
         `UPDATE bulk_jobs j
          SET lease_epoch = j.lease_epoch + 1,
-             lease_expires_at = now() + make_interval(secs => $1),
+             lease_expires_at = now() + make_interval(secs => $3),
              status = CASE WHEN j.status = 'queued' THEN 'snapshotting' ELSE j.status END,
+             started_at = coalesce(j.started_at, now()),
              updated_at = now()
          WHERE j.bulk_jobs_pid = (
            SELECT c.bulk_jobs_pid FROM bulk_jobs c
-           WHERE c.status = ANY($2)
-             AND c.next_run_at <= now()
-             AND (c.lease_expires_at IS NULL OR c.lease_expires_at < now())
-             AND ($3::uuid IS NULL OR c.workspaces_pid = $3::uuid)
-             AND (c.status <> 'queued' OR NOT EXISTS (
-               SELECT 1 FROM bulk_jobs active
-               WHERE active.workspaces_pid = c.workspaces_pid
-                 AND active.status IN ('snapshotting', 'running')))
+           WHERE ${CLAIMABLE} AND c.next_run_at <= now()
            ORDER BY c.next_run_at
            LIMIT 1
            FOR UPDATE SKIP LOCKED)
@@ -76,9 +86,9 @@ export class BulkJobQueue {
                    j.target_stages_pid, j.total, j.cursor_seq, j.lease_epoch,
                    j.failed_attempts`,
         [
-          this.config.leaseSeconds,
           CLAIMABLE_STATUSES,
           onlyWorkspacesPid ?? null,
+          this.config.leaseSeconds,
         ],
       );
       return row ? toClaimedJob(row) : null;
@@ -88,6 +98,19 @@ export class BulkJobQueue {
       }
       throw error;
     }
+  }
+
+  // Milliseconds until the next job this worker could claim becomes due (0 if
+  // one is due now), or null if there is none. Lets an idle worker wake up
+  // when a paused job's next chunk is due instead of a full poll later.
+  async nextDueInMs(onlyWorkspacesPid?: string): Promise<number | null> {
+    const [row] = await queryRows<{ ms: number | null }>(
+      this.dataSource,
+      `SELECT greatest(0, extract(epoch FROM min(c.next_run_at) - now()) * 1000)::float8 AS ms
+       FROM bulk_jobs c WHERE ${CLAIMABLE}`,
+      [CLAIMABLE_STATUSES, onlyWorkspacesPid ?? null],
+    );
+    return row?.ms ?? null;
   }
 
   // Marks the job failed for good, e.g. when its filter matches too many
