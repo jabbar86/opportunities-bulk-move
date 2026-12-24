@@ -1,0 +1,30 @@
+name: opportunities-bulk-move
+
+# Values come from .env (read automatically by docker compose); the defaults
+# after :- apply when .env is missing.
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-app}
+      POSTGRES_DB: ${DB_DATABASE:-opportunities}
+    ports:
+      # Host port 5433 by default, so it doesn't clash with a Postgres
+      # installed locally on 5432.
+      - '${DB_PORT:-5433}:5432'
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql/<major>/.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${DB_USERNAME:-app} -d ${DB_DATABASE:-opportunities}',
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
