@@ -23,9 +23,12 @@ opportunities-bulk-move/
 │   │   └── seed.ts               CLI for npm run seeder:run (refuses unless APP_ENV=local)
 │   ├── common/
 │   │   ├── dto/pagination.query.ts    Shared ?limit= & ?cursor= query
+│   │   ├── idempotency-key.decorator.ts  @IdempotencyKey(): reads the Idempotency-Key header
 │   │   └── workspace-id.decorator.ts  @WorkspaceId(): reads and validates X-Workspace-Id
 │   ├── health/
 │   │   └── health.controller.ts  GET /health
+│   ├── bulk-moves/               Part 2: bulk stage move (submit + progress; worker next)
+│   │   └── utils/request-hash.ts Filter normalisation and the idempotency fingerprint
 │   ├── workspaces/               Workspaces API: tenant + pipeline stages (constants/ holds the default pipeline)
 │   ├── owners/                   Owners API (same layout as opportunities, no utils/)
 │   └── opportunities/            Part 1 API
@@ -40,6 +43,7 @@ opportunities-bulk-move/
 │   ├── opportunities.e2e-spec.ts Part 1 API: tenant isolation, concurrent moves, pagination
 │   ├── workspaces.e2e-spec.ts    Workspaces API and the full flow through the API
 │   ├── owners.e2e-spec.ts        Owners API: unique email, isolation, pagination, use in opportunities
+│   ├── bulk-moves.e2e-spec.ts    Bulk move submit: idempotency (incl. forced race), validation, isolation
 │   ├── pipelines-seeder.e2e-spec.ts  Seeder: counts, funnel, 18-month spread, re-runs
 │   ├── fixtures.ts               Creates a fresh workspace, stages and owner per test
 │   ├── database.e2e-spec.ts      App connects to the test schema on Postgres 18

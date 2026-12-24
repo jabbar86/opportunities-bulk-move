@@ -15,6 +15,7 @@ The move must:
 - avoid slowing down other requests or other workspaces
 
 > **Full documentation:** see the [Documentation Table of Contents](documentation/00-documentation.md).
+> **Design decisions:** see [DESIGN.md](DESIGN.md).
 
 ---
 
@@ -126,22 +127,24 @@ On a successful boot the server listens on `http://localhost:3000`.
 | Health check | `http://localhost:3000/health` | Returns `{"status":"ok"}` |
 | Swagger docs | `http://localhost:3000/docs`   | OpenAPI/Swagger UI        |
 
-### API (Part 1)
+### API
 
 Start by creating a workspace: it returns the `workspacesPid` and its stage ids.
 Every other request needs that id in an `X-Workspace-Id` header; all data is
 scoped to it.
 
-| Method | Path                         | Description                                                                                             |
-| ------ | ---------------------------- | ------------------------------------------------------------------------------------------------------- |
-| POST   | `/opportunities`             | Create a deal in a stage (`422` if the stage or owner is not in this workspace)                         |
-| POST   | `/opportunities/:pid/move`   | Move to another stage and record the transition; optional `expectedStageVersion` returns `409` if stale |
-| GET    | `/stages/:pid/opportunities` | Deals in a stage, newest first; `?limit=` (1–100, default 25) and `?cursor=`                            |
-| POST   | `/workspaces`                | Create a workspace and its pipeline stages (no header)                                                  |
-| GET    | `/workspaces/:pid`           | Workspace and its stages in order (no header)                                                           |
-| POST   | `/owners`                    | Create an owner (`409` if the email is already used in this workspace)                                  |
-| GET    | `/owners`                    | Active owners, oldest first; `?limit=` and `?cursor=`                                                   |
-| GET    | `/owners/:pid`               | One owner (`404` if not in this workspace)                                                              |
+| Method | Path                         | Description                                                                                                         |
+| ------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/opportunities`             | Create a deal in a stage (`422` if the stage or owner is not in this workspace)                                     |
+| POST   | `/opportunities/:pid/move`   | Move to another stage and record the transition; optional `expectedStageVersion` returns `409` if stale             |
+| GET    | `/stages/:pid/opportunities` | Deals in a stage, newest first; `?limit=` (1–100, default 25) and `?cursor=`                                        |
+| POST   | `/bulk-moves`                | Queue a bulk stage move (needs `Idempotency-Key`); `202` new, `200` retry, `409` key reused for a different request |
+| GET    | `/bulk-moves/:pid`           | Job status and committed progress                                                                                   |
+| POST   | `/workspaces`                | Create a workspace and its pipeline stages (no header)                                                              |
+| GET    | `/workspaces/:pid`           | Workspace and its stages in order (no header)                                                                       |
+| POST   | `/owners`                    | Create an owner (`409` if the email is already used in this workspace)                                              |
+| GET    | `/owners`                    | Active owners, oldest first; `?limit=` and `?cursor=`                                                               |
+| GET    | `/owners/:pid`               | One owner (`404` if not in this workspace)                                                                          |
 
 See [API](documentation/04-api.md) for request and response details.
 
@@ -157,6 +160,7 @@ opportunities-bulk-move/
 │   ├── common/            # Shared decorators and DTOs (X-Workspace-Id, pagination)
 │   ├── health/            # Health check endpoint
 │   ├── opportunities/     # Part 1 API: controllers, services, dto, interfaces, utils
+│   ├── bulk-moves/        # Part 2 API: submit and poll bulk stage moves
 │   ├── owners/            # Owners API: controllers, services, dto, interfaces
 │   ├── workspaces/        # Workspaces API: creates a tenant with its pipeline stages
 │   ├── app.module.ts      # Root NestJS module
@@ -201,4 +205,5 @@ Key documents:
 - [Folder Structure](documentation/01-folder-structure.md) — every directory and key file
 - [Technical Stack](documentation/02-tech-stack.md) — complete dependency inventory
 - [Local Setup](documentation/03-local-setup.md) — run Postgres in Docker, connect the app, run the tests
-- [API](documentation/04-api.md) — Part 1 endpoints, concurrency and pagination
+- [API](documentation/04-api.md) — endpoints, concurrency and pagination
+- [Bulk Move](documentation/05-bulk-move.md) — submitting, idempotency and progress
