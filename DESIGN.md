@@ -13,7 +13,8 @@ well-behaved towards everything else.
 | Schema, migrations, seed data (1 × 500k + 5 small)  | Implemented |
 | Part 1 API (workspaces, owners, opportunities)      | Implemented |
 | Bulk move submit (idempotent) and progress read     | Implemented |
-| Worker: lease, snapshot, chunked moves, pacing      | Designed    |
+| Worker process: claim, lease, fencing, snapshot     | Implemented |
+| Worker: chunked moves, pacing                       | Designed    |
 | Slow / stuck / failed states, kill-and-resume tests | Designed    |
 | Benchmarks                                          | Not started |
 
@@ -31,15 +32,40 @@ the service, so adding a value needs no migration.
 
 ## How the job is chunked, and how the cursor survives a restart
 
-_Designed, not built yet._
+_Steps 1–2 implemented; the move phase is designed._
+
+The job table is the queue: no Redis or broker, so job state and progress
+commit in the same transactions as the moves. A separate worker process
+(`npm run start:worker`) repeatedly claims a due job, advances it **one
+unit** (the snapshot, or one chunk) and releases it, so every transaction is
+short and any worker can continue where another stopped.
+
+- **Claim.** One `UPDATE … WHERE pid = (SELECT … ORDER BY next_run_at
+LIMIT 1 FOR UPDATE SKIP LOCKED)`, served by the `claimable_jobs` index.
+  It increments `lease_epoch` (the fencing token) and sets
+  `lease_expires_at` (`BULK_LEASE_SECONDS`, default 30). Workers never wait
+  on each other.
+- **Fencing.** Every write the worker makes requires `lease_epoch` to still
+  match. A worker that stalls past its lease and is taken over can no
+  longer write anything (tested; removing the check makes the test fail).
+- **Failures.** A permanent problem (too many matches, target stage
+  deleted) fails the job at once. Anything else is retried with backoff
+  (1 s, 2 s, 4 s … capped at 60 s via `next_run_at`) and fails the job after
+  `BULK_MAX_ATTEMPTS` (default 5) in a row; a success resets the count.
+- **Shutdown.** SIGTERM finishes the current unit, then exits. After a hard
+  kill the lease simply expires and another worker resumes the job.
 
 1. `POST /bulk-moves` only inserts a `queued` job (about 100 ms).
-2. **Snapshot phase.** A worker claims the job and, in one transaction,
-   inserts every matching deal into `bulk_job_items` as
-   `(seq, opportunities_pid, expected_stage_version)`, numbered `1..total`
-   in `opportunities_pid` order, and sets `total`. More than 50,000 matches
-   fails the job with a clear `last_error`. A crash mid-snapshot rolls the
-   whole transaction back, so the next worker simply rebuilds it.
+2. **Snapshot phase** (implemented). The claim moves the job to
+   `snapshotting`; then one transaction locks the job row (checking the
+   epoch), checks the target stage still exists, and inserts every matching
+   deal into `bulk_job_items` as `(seq, opportunities_pid,
+expected_stage_version)`, numbered `1..total` in pid order. Deals already
+   in the target stage are left out. More than 50,000 matches fails the job
+   with a clear `last_error`; zero matches completes it at once. A crash
+   mid-snapshot rolls everything back (tested with a failure injected after
+   the items were inserted), so the retry rebuilds it from scratch.
+   Measured on the seeded 500k workspace: **49,900 items in 1.5 s**.
 3. **Move phase.** Each chunk is a `seq` range of `BULK_CHUNK_SIZE` items
    (default 500), handled in **one transaction** that updates the deals,
    inserts their transition logs, records each item's outcome and advances
@@ -72,6 +98,12 @@ _Implemented._
   a server-generated key would be in exactly the response the client never
   received. A proxy or load balancer that replays the request forwards the
   same header, so infrastructure replays are covered the same way.
+- **What the client has to keep.** Only the key, and only until it gets a
+  definite answer, usually seconds: a UI generates it when the user confirms
+  the move and holds it in memory across automatic retries; a backend caller
+  derives it from an id it already has (e.g. its own action or outbox row).
+  A retry with the same key also returns the job id, so the client never has
+  to store that separately.
 - **Where the dedupe state lives.** In Postgres, as the unique index
   `bulk_jobs_idempotency (workspaces_pid, idempotency_key)`. It is on disk
   and WAL-logged, so it survives process restarts and is shared by every API
@@ -95,7 +127,10 @@ _Implemented._
 - **Where a retry can still slip through.** A client that generates a new
   key on every retry creates a new job each time; the server cannot tell
   those apart. A retry arriving after old job rows are purged would also
-  create a new job. A server-side fallback (dedupe identical requests within
+  create a new job. Such a duplicate is close to harmless: its snapshot
+  leaves out deals already in the target stage, so after the first job it
+  matches nothing and moves nothing (unless users moved deals back in
+  between). A server-side fallback (dedupe identical requests within
   a short window when the header is missing) was considered and rejected:
   it would merge intentional repeats of the same move.
 
@@ -129,10 +164,10 @@ opportunities_pid = ? AND stage_version = expected_stage_version`.
 
 ## Snapshot vs live filter set
 
-_Decided; built in the worker step._
+_Implemented._
 
 **Snapshot.** The job moves exactly the deals that matched when its snapshot
-was built. A deal that starts matching later is not pulled in; one that
+was built (`bulk_job_items`, one statement, so one consistent view). A deal that starts matching later is not pulled in; one that
 stops matching because a user moved it is skipped by the version check.
 
 Why: the user acted on a set they saw; a live set makes `total` drift,
@@ -145,15 +180,16 @@ it costs one `bulk_job_items` row per deal (a few MB per 50k job).
 
 ## Isolation
 
-_Partly implemented; the worker step completes it._
+_Cap implemented; pacing arrives with the move phase._
 
 - **Between workspaces:** at most one job per workspace is snapshotting or
-  running, enforced by the partial unique index
-  `one_running_job_per_workspace` (implemented). A busy tenant queues behind
-  itself instead of taking more worker capacity.
+  running. The claim skips a queued job whose workspace already has an
+  active one, and the partial unique index `one_running_job_per_workspace`
+  rejects the loser if two workers race (tested). A busy tenant queues
+  behind itself instead of taking more worker capacity.
 - **Within a workspace:** short chunk transactions (`BULK_CHUNK_SIZE`, default 500) with a pause between chunks (`BULK_CHUNK_PAUSE_MS`, default 200 ms),
   scheduled through `bulk_jobs.next_run_at` so a paused job holds no
-  connection (config implemented; worker designed).
+  connection (config implemented; used by the move phase).
 - Pacing is one deployment setting for all workspaces, validated at
   startup. Per-workspace overrides were considered and dropped: isolation
   comes from the per-workspace concurrency cap, not from per-tenant values.
