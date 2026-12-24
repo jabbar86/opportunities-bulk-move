@@ -4,6 +4,7 @@
 opportunities-bulk-move/
 ├── src/                          Application source (compiled to dist/)
 │   ├── main.ts                   Entry point: creates the Nest app, enables shutdown hooks, starts HTTP
+│   ├── worker.ts                 Entry point for the bulk-move worker (no HTTP)
 │   ├── app.module.ts             Root module: wires the TypeORM connection and controllers
 │   ├── swagger.ts                OpenAPI docs, served at /docs
 │   ├── config/
@@ -27,8 +28,15 @@ opportunities-bulk-move/
 │   │   └── workspace-id.decorator.ts  @WorkspaceId(): reads and validates X-Workspace-Id
 │   ├── health/
 │   │   └── health.controller.ts  GET /health
-│   ├── bulk-moves/               Part 2: bulk stage move (submit + progress; worker next)
-│   │   └── utils/request-hash.ts Filter normalisation and the idempotency fingerprint
+│   ├── bulk-moves/               Part 2: bulk stage move
+│   │   ├── services/bulk-moves.service.ts       Submit (idempotent) and read jobs (API)
+│   │   ├── services/bulk-job-queue.service.ts   Claim, fail and retry jobs; the table is the queue
+│   │   ├── services/snapshot.service.ts         Freeze matching deals into bulk_job_items
+│   │   ├── services/bulk-job-runner.service.ts  One unit of work: claim, advance, release
+│   │   ├── utils/request-hash.ts Filter normalisation and the idempotency fingerprint
+│   │   ├── utils/filter-sql.ts   Filter → parameterised SQL conditions
+│   │   └── utils/permanent-job-error.ts  Failures that are not retried
+│   ├── worker/                   Worker process: module and polling loop
 │   ├── workspaces/               Workspaces API: tenant + pipeline stages (constants/ holds the default pipeline)
 │   ├── owners/                   Owners API (same layout as opportunities, no utils/)
 │   └── opportunities/            Part 1 API
@@ -43,6 +51,7 @@ opportunities-bulk-move/
 │   ├── opportunities.e2e-spec.ts Part 1 API: tenant isolation, concurrent moves, pagination
 │   ├── workspaces.e2e-spec.ts    Workspaces API and the full flow through the API
 │   ├── owners.e2e-spec.ts        Owners API: unique email, isolation, pagination, use in opportunities
+│   ├── bulk-move-worker.e2e-spec.ts  Worker: snapshot, filters, limits, cap, fencing, crash + retry
 │   ├── bulk-moves.e2e-spec.ts    Bulk move submit: idempotency (incl. forced race), validation, isolation
 │   ├── pipelines-seeder.e2e-spec.ts  Seeder: counts, funnel, 18-month spread, re-runs
 │   ├── fixtures.ts               Creates a fresh workspace, stages and owner per test

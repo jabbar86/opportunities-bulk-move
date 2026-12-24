@@ -64,6 +64,10 @@ default, so the project also runs without a `.env` file.
 | `PORT`                     | Application port                                                   | `3000`          |
 | `BULK_CHUNK_SIZE`          | Opportunities moved per bulk-job chunk (1–10000)                   | `500`           |
 | `BULK_CHUNK_PAUSE_MS`      | Pause between bulk-job chunks, in ms (0–60000)                     | `200`           |
+| `BULK_MAX_ITEMS`           | Most opportunities one bulk move may match (1–50000)               | `50000`         |
+| `BULK_LEASE_SECONDS`       | How long a worker's claim on a job lasts (5–600)                   | `30`            |
+| `BULK_MAX_ATTEMPTS`        | Failures in a row before a job is marked failed (1–20)             | `5`             |
+| `WORKER_POLL_INTERVAL_MS`  | How often an idle worker looks for jobs (50–60000)                 | `1000`          |
 | `SEED_LARGE_OPPORTUNITIES` | Opportunities in the large seed workspace                          | `500000`        |
 | `SEED_SMALL_OPPORTUNITIES` | Opportunities in each of the 5 small seed workspaces               | `3000`          |
 
@@ -88,8 +92,9 @@ npm run db:up
 npm run migration:run
 npm run seeder:run   # prints each workspace's X-Workspace-Id
 
-# 4. Start the dev server (watch mode)
+# 4. Start the API and, in another terminal, the bulk-move worker (watch mode)
 npm run start:dev
+npm run start:worker:dev
 
 # 5. Run the tests (in a separate `test` schema of the same database)
 npm test
@@ -99,24 +104,26 @@ On a successful boot the server listens on `http://localhost:3000`.
 
 ### Available scripts
 
-| Script                           | Description                                                 |
-| -------------------------------- | ----------------------------------------------------------- |
-| `npm run build`                  | Compile TypeScript to `dist/` via `nest build`              |
-| `npm run start`                  | Run the application via the Nest CLI                        |
-| `npm run start:dev`              | Run with watch mode (hot reload)                            |
-| `npm run start:debug`            | Run with debug + watch mode                                 |
-| `npm run start:prod`             | Run the production build (`node dist/main`)                 |
-| `npm run db:up`                  | Start PostgreSQL in Docker and wait until healthy           |
-| `npm run migration:run`          | Apply pending migrations to `DB_SCHEMA`                     |
-| `npm run migration:revert`       | Undo the last applied migration                             |
-| `npm run seeder:run [-- <name>]` | Run all seeders, or one by name (only when `APP_ENV=local`) |
-| `npm run lint`                   | Run oxlint with type-aware rules                            |
-| `npm run format`                 | Format code with Prettier                                   |
-| `npm run typecheck`              | Type-check without emitting files                           |
-| `npm test`                       | Run all tests with Vitest                                   |
-| `npm run test:watch`             | Run tests in watch mode                                     |
-| `npm run test:cov`               | Run tests with a coverage report                            |
-| `npm run test:debug`             | Run tests with the Node inspector attached                  |
+| Script                           | Description                                                     |
+| -------------------------------- | --------------------------------------------------------------- |
+| `npm run build`                  | Compile TypeScript to `dist/` via `nest build`                  |
+| `npm run start`                  | Run the application via the Nest CLI                            |
+| `npm run start:dev`              | Run with watch mode (hot reload)                                |
+| `npm run start:debug`            | Run with debug + watch mode                                     |
+| `npm run start:prod`             | Run the production build (`node dist/main`)                     |
+| `npm run start:worker`           | Run the bulk-move worker from the build (`node dist/worker.js`) |
+| `npm run start:worker:dev`       | Run the worker in watch mode                                    |
+| `npm run db:up`                  | Start PostgreSQL in Docker and wait until healthy               |
+| `npm run migration:run`          | Apply pending migrations to `DB_SCHEMA`                         |
+| `npm run migration:revert`       | Undo the last applied migration                                 |
+| `npm run seeder:run [-- <name>]` | Run all seeders, or one by name (only when `APP_ENV=local`)     |
+| `npm run lint`                   | Run oxlint with type-aware rules                                |
+| `npm run format`                 | Format code with Prettier                                       |
+| `npm run typecheck`              | Type-check without emitting files                               |
+| `npm test`                       | Run all tests with Vitest                                       |
+| `npm run test:watch`             | Run tests in watch mode                                         |
+| `npm run test:cov`               | Run tests with a coverage report                                |
+| `npm run test:debug`             | Run tests with the Node inspector attached                      |
 
 ---
 
@@ -160,12 +167,14 @@ opportunities-bulk-move/
 │   ├── common/            # Shared decorators and DTOs (X-Workspace-Id, pagination)
 │   ├── health/            # Health check endpoint
 │   ├── opportunities/     # Part 1 API: controllers, services, dto, interfaces, utils
-│   ├── bulk-moves/        # Part 2 API: submit and poll bulk stage moves
+│   ├── bulk-moves/        # Part 2: submit/poll API, and the job queue, snapshot and runner
+│   ├── worker/            # Worker process module and polling loop
 │   ├── owners/            # Owners API: controllers, services, dto, interfaces
 │   ├── workspaces/        # Workspaces API: creates a tenant with its pipeline stages
 │   ├── app.module.ts      # Root NestJS module
 │   ├── swagger.ts         # OpenAPI setup
-│   └── main.ts            # Application bootstrap
+│   ├── main.ts            # API bootstrap
+│   └── worker.ts          # Worker bootstrap
 ├── test/                  # End-to-end tests (Vitest + Supertest)
 ├── documentation/         # This project's documentation
 ├── docker-compose.yml     # PostgreSQL 18 for local development
@@ -206,4 +215,4 @@ Key documents:
 - [Technical Stack](documentation/02-tech-stack.md) — complete dependency inventory
 - [Local Setup](documentation/03-local-setup.md) — run Postgres in Docker, connect the app, run the tests
 - [API](documentation/04-api.md) — endpoints, concurrency and pagination
-- [Bulk Move](documentation/05-bulk-move.md) — submitting, idempotency and progress
+- [Bulk Move](documentation/05-bulk-move.md) — submitting, idempotency, progress and the worker

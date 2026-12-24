@@ -13,6 +13,8 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
+    "start:worker": "node dist/worker.js",
+    "start:worker:dev": "nest start --entryFile worker --watch",
     "db:up": "docker compose up -d --wait postgres",
     "migration:run": "nest build && node dist/database/migrate.js run",
     "migration:revert": "nest build && node dist/database/migrate.js revert",

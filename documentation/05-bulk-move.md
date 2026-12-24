@@ -2,7 +2,8 @@
 
 Moves up to 50,000 opportunities that match a filter into another stage, in
 the background. This page grows with each step; so far it covers submitting a
-job and reading its progress. The worker that does the moving comes next.
+job, reading its progress, and the worker's claim and snapshot phase. Moving
+the deals in chunks comes next.
 
 ## Submit
 
@@ -84,3 +85,62 @@ worker restarts:
 | `finishedAt`       | When the job completed or failed                           |
 
 Jobs from another workspace return `404`.
+
+## Worker
+
+The worker is a separate process with no HTTP server:
+
+```sh
+npm run start:worker       # built code (run `npm run build` first)
+npm run start:worker:dev   # watch mode
+```
+
+It loops: claim one due job, advance it one unit, release it; when nothing
+is due it sleeps `WORKER_POLL_INTERVAL_MS`. Several workers can run at once.
+SIGTERM/SIGINT finish the current unit and exit; after a hard kill the job's
+lease expires and any worker resumes it.
+
+### Claiming and leases
+
+- One statement claims the oldest due job with `FOR UPDATE SKIP LOCKED`, so
+  workers never block each other, and increments `lease_epoch`.
+- The lease lasts `BULK_LEASE_SECONDS`. Every write the worker makes checks
+  that `lease_epoch` is still its own, so a worker that stalled and was taken
+  over can't change the job any more.
+- A queued job only starts if its workspace has no snapshotting or running
+  job; later jobs for that workspace wait their turn.
+
+### Snapshot
+
+The first unit of a job freezes what it will move:
+
+1. The job becomes `snapshotting`.
+2. In one transaction: check the target stage still exists, insert every
+   matching deal into `bulk_job_items` with its current `stage_version`,
+   numbered `seq = 1..total` in pid order, then set `total`.
+3. Deals already in the target stage are left out. Nothing left → the job is
+   `completed` with `total = 0`. More than `BULK_MAX_ITEMS` (50,000) → the
+   job is `failed` with `lastError = "Filter matches more than 50000
+opportunities"`.
+
+A failure part-way rolls the whole snapshot back. On the seeded 500k
+workspace a 49,900-deal snapshot takes about 1.5 s.
+
+### Failures and retries
+
+| Failure                                | Result                                      |
+| -------------------------------------- | ------------------------------------------- |
+| Too many matches, target stage deleted | `failed` immediately, reason in `lastError` |
+| Anything else (e.g. database error)    | Retried after 1 s, 2 s, 4 s … (max 60 s)    |
+| `BULK_MAX_ATTEMPTS` failures in a row  | `failed`                                    |
+
+### Configuration
+
+| Variable                  | Default | Meaning                                       |
+| ------------------------- | ------- | --------------------------------------------- |
+| `BULK_MAX_ITEMS`          | 50000   | Most deals one job may match (1–50000)        |
+| `BULK_LEASE_SECONDS`      | 30      | How long a claim lasts (5–600)                |
+| `BULK_MAX_ATTEMPTS`       | 5       | Failures in a row before giving up (1–20)     |
+| `WORKER_POLL_INTERVAL_MS` | 1000    | Idle poll interval (50–60000)                 |
+| `BULK_CHUNK_SIZE`         | 500     | Deals per chunk (used by the move phase)      |
+| `BULK_CHUNK_PAUSE_MS`     | 200     | Pause between chunks (used by the move phase) |
