@@ -23,12 +23,6 @@ export class Workspace {
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
-  @Column({ name: 'bulk_chunk_size', type: 'integer', default: 500 })
-  bulkChunkSize: number;
-
-  @Column({ name: 'bulk_chunk_pause_ms', type: 'integer', default: 200 })
-  bulkChunkPauseMs: number;
-
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
