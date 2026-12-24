@@ -23,6 +23,8 @@ Versions are the ones installed from `package-lock.json`.
 | `pg`                       | 8.23.1  | PostgreSQL driver used by TypeORM                   |
 | `reflect-metadata`         | 0.2.2   | Decorator metadata required by Nest and TypeORM     |
 | `rxjs`                     | 7.8.2   | Reactive streams, required by Nest                  |
+| `class-validator`          | 0.15.1  | Request validation (DTO decorators)                 |
+| `class-transformer`        | 0.5.1   | Converts query strings and bodies into DTO types    |
 
 ## Development dependencies
 

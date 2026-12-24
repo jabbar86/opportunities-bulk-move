@@ -50,17 +50,19 @@ the Postgres container (docker compose reads `.env` automatically) and the app
 the environment take precedence over `.env`, and every variable has a local
 default, so the project also runs without a `.env` file.
 
-| Variable       | Purpose                                                            | Default         |
-| -------------- | ------------------------------------------------------------------ | --------------- |
-| `APP_ENV`      | `local`, `test` or `production`; tests refuse to run in production | `local`         |
-| `DB_HOST`      | PostgreSQL host                                                    | `localhost`     |
-| `DB_PORT`      | PostgreSQL port (also the host port Docker publishes)              | `5433`          |
-| `DB_USERNAME`  | PostgreSQL user (also creates it in the container)                 | `app`           |
-| `DB_PASSWORD`  | PostgreSQL password                                                | `app`           |
-| `DB_DATABASE`  | PostgreSQL database name                                           | `opportunities` |
-| `DB_SCHEMA`    | Schema the app works in (tests use `test`)                         | `public`        |
-| `DB_POOL_SIZE` | Maximum connections in the pool                                    | `10`            |
-| `PORT`         | Application port                                                   | `3000`          |
+| Variable              | Purpose                                                            | Default         |
+| --------------------- | ------------------------------------------------------------------ | --------------- |
+| `APP_ENV`             | `local`, `test` or `production`; tests refuse to run in production | `local`         |
+| `DB_HOST`             | PostgreSQL host                                                    | `localhost`     |
+| `DB_PORT`             | PostgreSQL port (also the host port Docker publishes)              | `5433`          |
+| `DB_USERNAME`         | PostgreSQL user (also creates it in the container)                 | `app`           |
+| `DB_PASSWORD`         | PostgreSQL password                                                | `app`           |
+| `DB_DATABASE`         | PostgreSQL database name                                           | `opportunities` |
+| `DB_SCHEMA`           | Schema the app works in (tests use `test`)                         | `public`        |
+| `DB_POOL_SIZE`        | Maximum connections in the pool                                    | `10`            |
+| `PORT`                | Application port                                                   | `3000`          |
+| `BULK_CHUNK_SIZE`     | Opportunities moved per bulk-job chunk (1–10000)                   | `500`           |
+| `BULK_CHUNK_PAUSE_MS` | Pause between bulk-job chunks, in ms (0–60000)                     | `200`           |
 
 Changing `DB_USERNAME`, `DB_PASSWORD` or `DB_DATABASE` after the container was
 first created requires resetting its volume (`docker compose down -v`).
@@ -121,6 +123,25 @@ On a successful boot the server listens on `http://localhost:3000`.
 | Health check | `http://localhost:3000/health` | Returns `{"status":"ok"}` |
 | Swagger docs | `http://localhost:3000/docs`   | OpenAPI/Swagger UI        |
 
+### API (Part 1)
+
+Start by creating a workspace: it returns the `workspacesPid` and its stage ids.
+Every other request needs that id in an `X-Workspace-Id` header; all data is
+scoped to it.
+
+| Method | Path                         | Description                                                                                             |
+| ------ | ---------------------------- | ------------------------------------------------------------------------------------------------------- |
+| POST   | `/opportunities`             | Create a deal in a stage (`422` if the stage or owner is not in this workspace)                         |
+| POST   | `/opportunities/:pid/move`   | Move to another stage and record the transition; optional `expectedStageVersion` returns `409` if stale |
+| GET    | `/stages/:pid/opportunities` | Deals in a stage, newest first; `?limit=` (1–100, default 25) and `?cursor=`                            |
+| POST   | `/workspaces`                | Create a workspace and its pipeline stages (no header)                                                  |
+| GET    | `/workspaces/:pid`           | Workspace and its stages in order (no header)                                                           |
+| POST   | `/owners`                    | Create an owner (`409` if the email is already used in this workspace)                                  |
+| GET    | `/owners`                    | Active owners, oldest first; `?limit=` and `?cursor=`                                                   |
+| GET    | `/owners/:pid`               | One owner (`404` if not in this workspace)                                                              |
+
+See [API](documentation/04-api.md) for request and response details.
+
 ---
 
 ## Project Structure (overview)
@@ -128,9 +149,13 @@ On a successful boot the server listens on `http://localhost:3000`.
 ```
 opportunities-bulk-move/
 ├── src/
-│   ├── config/            # .env loading and APP_ENV validation
+│   ├── config/            # .env loading, APP_ENV and bulk-move pacing config
 │   ├── database/          # Connection config, entities, migrations, seeders
+│   ├── common/            # Shared decorators and DTOs (X-Workspace-Id, pagination)
 │   ├── health/            # Health check endpoint
+│   ├── opportunities/     # Part 1 API: controllers, services, dto, interfaces, utils
+│   ├── owners/            # Owners API: controllers, services, dto, interfaces
+│   ├── workspaces/        # Workspaces API: creates a tenant with its pipeline stages
 │   ├── app.module.ts      # Root NestJS module
 │   ├── swagger.ts         # OpenAPI setup
 │   └── main.ts            # Application bootstrap
@@ -173,3 +198,4 @@ Key documents:
 - [Folder Structure](documentation/01-folder-structure.md) — every directory and key file
 - [Technical Stack](documentation/02-tech-stack.md) — complete dependency inventory
 - [Local Setup](documentation/03-local-setup.md) — run Postgres in Docker, connect the app, run the tests
+- [API](documentation/04-api.md) — Part 1 endpoints, concurrency and pagination
