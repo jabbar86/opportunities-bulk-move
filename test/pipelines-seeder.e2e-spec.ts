@@ -91,11 +91,15 @@ describe('pipelines seeder (e2e)', () => {
 
   it('gives closed deals the matching status', async () => {
     const wrong = await dataSource.query<{ count: number }[]>(
+      // Only the seeded workspaces: other test files share this schema.
       `SELECT count(*)::int AS count
-       FROM opportunities o JOIN stages s USING (stages_pid)
-       WHERE (s.name = 'Closed Won' AND o.status <> 'won')
-          OR (s.name = 'Closed Lost' AND o.status <> 'lost')
-          OR (s.name NOT IN ('Closed Won', 'Closed Lost') AND o.status NOT IN ('open', 'abandoned'))`,
+       FROM opportunities o
+       JOIN stages s USING (stages_pid)
+       JOIN workspaces w ON w.workspaces_pid = o.workspaces_pid
+       WHERE w.name LIKE 'Seed: %'
+         AND ((s.name = 'Closed Won' AND o.status <> 'won')
+           OR (s.name = 'Closed Lost' AND o.status <> 'lost')
+           OR (s.name NOT IN ('Closed Won', 'Closed Lost') AND o.status NOT IN ('open', 'abandoned')))`,
     );
 
     expect(wrong[0].count).toBe(0);
